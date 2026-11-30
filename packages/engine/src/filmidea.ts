@@ -38,7 +38,7 @@ export function shortBrief(idea: string): Film['brief'] {
 /** «Promo de una cafetería con domicilios» → «Cafetería con domicilios». */
 export function subjectOf(idea: string): string {
   let s = idea.trim().replace(/[.!?¡¿]+$/g, '');
-  s = s.replace(/^(hazme |haz |crea |quiero )?(un |una )?(video |reel |motion graphics? |promo(ci[oó]n)? |anuncio |comercial |explicativo )*(animado |corto )?(de |del |sobre |para |acerca de )?/i, '');
+  s = s.replace(/^(hazme |haz |crea |quiero )?(un |una )?(video |reel |motion graphics? |promo(ci[oó]n)? |anuncio |comercial |explicativo |lanzamiento |presentaci[oó]n |tutorial )*(animado |corto )?(de |del |sobre |para |acerca de )?/i, '');
   s = s.replace(/^(un|una|el|la|los|las|mi|nuestra|nuestro)\s+/i, '');
   return s ? s[0].toUpperCase() + s.slice(1) : 'Tu marca';
 }
@@ -110,9 +110,10 @@ function writerPrompt(idea: string, o: IdeaOptions): { system: string; user: str
   const system = [
     'Eres director de motion graphics para redes sociales. Escribes el guion de un video 100 % animado, en español, como JSON.',
     DIRECTOR_SHORT,
+    'Estructura: una portada al inicio, el cuerpo y UNA llamada a la acción (cta) al final. No repitas escenas.',
     'Tipos de escena que puedes usar:',
     ...KINDS_AI.map((k) => `- ${k}: ${SCENE_INFO[k]}`),
-    'Reglas: NUNCA inventes cifras, precios, porcentajes, testimonios ni datos de contacto: si la idea no los trae, no uses cifra, dona, barras, linea, precio ni cita. Textos cortos (títulos de máx. 7 palabras, items de máx. 5). Con *asteriscos* marcas UNA palabra a destacar.',
+    'Reglas: NUNCA inventes cifras, precios, porcentajes, testimonios, datos de contacto, productos, variedades, ingredientes ni beneficios concretos que no estén en la idea (usa frases generales): si la idea no los trae, no uses cifra, dona, barras, linea, precio ni cita. Textos cortos (títulos de máx. 7 palabras, items de máx. 5). Con *asteriscos* marcas UNA palabra a destacar.',
     o.voice ? 'Cada escena lleva "voice": lo que dice la voz en off en esa escena (una frase corta y natural).' : 'No escribas "voice".',
   ].join('\n');
   const user = `Idea: ${idea}\nDuración: unos ${o.duration ?? 25} segundos, ${n} escenas.${o.brandName ? `\nMarca: ${o.brandName} (cierra con su logo).` : ''}\nDevuelve solo el JSON.`;
@@ -170,8 +171,22 @@ export function sanitizeAiFilm(raw: unknown, idea: string, o: IdeaOptions = {}):
     const nums = [sc.value, ...(sc.data ?? []).map((d) => d.value)].filter((v): v is number => typeof v === 'number');
     if (nums.some((v) => !real.has(v))) sc.example = true;
     if ((sc.price && !/\d/.test(idea)) || sc.kind === 'cita') sc.example = true;
+    // Sin números en la idea, las escenas de datos sobran (serían inventadas); el logo, sin marca, también.
+    if (!/\d/.test(idea) && ['cifra', 'dona', 'barras', 'linea', 'precio'].includes(sc.kind)) continue;
+    if (sc.kind === 'logo' && !o.brandName) continue;
+    const textNums = [sc.title, sc.subtitle, sc.text, ...(sc.items ?? []), ...(sc.items2 ?? [])].join(' ').match(/\d[\d.,]*/g) ?? [];
+    if (textNums.some((x) => !real.has(Number(x.replace(/\./g, '').replace(',', '.'))))) sc.example = true;
     scenes.push(sc);
   }
+  // Estructura: una sola portada (al inicio), nada después del cierre y no más escenas de las que caben.
+  let clean = scenes.filter((sc, i) => sc.kind !== 'portada' || i === 0);
+  const seen = new Set<string>();
+  clean = clean.filter((sc) => { const k = `${sc.kind}|${sc.title ?? sc.text ?? ''}`.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; });
+  const ctaAt = clean.findIndex((sc) => sc.kind === 'cta');
+  if (ctaAt >= 0) clean = [...clean.slice(0, ctaAt + 1), ...clean.slice(ctaAt + 1).filter((sc) => sc.kind === 'logo').slice(0, 1)];
+  const max = Math.max(4, Math.round((o.duration ?? 25) / 3.6));
+  if (clean.length > max) { const tail = clean.slice(ctaAt >= 0 ? clean.findIndex((sc) => sc.kind === 'cta') : clean.length); clean = [...clean.slice(0, max - tail.length), ...tail]; }
+  scenes.splice(0, scenes.length, ...clean);
   if (scenes.length < 2) throw new Error('La IA no devolvió escenas válidas.');
   // Cierre: si no termina en llamada a la acción o logo, se agrega.
   if (!['cta', 'logo'].includes(scenes[scenes.length - 1].kind)) scenes.push({ id: 'cierre', kind: 'cta', title: 'Escríbenos hoy', cta: 'Más información' });

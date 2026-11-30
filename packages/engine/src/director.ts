@@ -123,7 +123,7 @@ export async function evaluateFilm(film: Film, plan: FilmPlan, style: MotionStyl
     if (avg > 5) { s -= 2; notes.push(`Escenas largas (promedio ${avg.toFixed(1)} s): divide o acorta.`); }
     if (avg < 1.3) { s -= 2; notes.push('Va demasiado rápido para leer.'); }
     secs.forEach((d, i) => { if (d > 8 && !['clip', 'libre'].includes(film.scenes[i].kind) && !film.scenes[i].voice) { s -= 1; notes.push(`Escena ${i + 1} dura ${d.toFixed(1)} s.`); } });
-    if (Math.abs(total - film.target) / film.target > 0.45) { s -= 1; notes.push(`Dura ${total.toFixed(0)} s y se pidió ${film.target} s.`); }
+    if (Math.abs(total - film.target) / film.target > 0.3) { s -= Math.abs(total - film.target) / film.target > 0.45 ? 3 : 1.5; notes.push(`Dura ${total.toFixed(0)} s y se pidió ${film.target} s.`); }
     cats.push({ name: 'Ritmo', score: clamp10(s), notes: notes.length ? notes : [`${total.toFixed(1)} s, escenas de ${avg.toFixed(1)} s en promedio.`] });
   }
   // Contraste.
@@ -144,6 +144,10 @@ export async function evaluateFilm(film: Film, plan: FilmPlan, style: MotionStyl
     const last = film.scenes[film.scenes.length - 1].kind;
     if (!['portada', 'cinetica', 'titular', 'tresd', 'cifra', 'producto', 'libre'].includes(first)) { s -= 2; notes.push('La primera escena no engancha: empieza con portada, cinetica o titular.'); }
     if (!['cta', 'logo'].includes(last) && !film.scenes.some((x) => x.kind === 'cta')) { s -= 3; notes.push('Falta la llamada a la acción al final.'); }
+    if (film.scenes.filter((x) => x.kind === 'portada').length > 1) { s -= 2; notes.push('Hay más de una portada: va solo al inicio.'); }
+    if (film.scenes.filter((x) => x.kind === 'cta').length > 1) { s -= 2; notes.push('Hay más de un cierre: deja una sola llamada a la acción.'); }
+    const lastCta = film.scenes.map((x) => x.kind).lastIndexOf('cta');
+    if (lastCta >= 0 && film.scenes.slice(lastCta + 1).some((x) => x.kind !== 'logo')) { s -= 2; notes.push('Hay escenas después de la llamada a la acción.'); }
     if (film.scenes.length < 3 && film.target > 8) { s -= 2; notes.push('Muy pocas escenas para la duración.'); }
     cats.push({ name: 'Estructura', score: clamp10(s), notes: notes.length ? notes : ['Gancho al inicio y cierre con llamada a la acción.'] });
   }
@@ -152,6 +156,9 @@ export async function evaluateFilm(film: Film, plan: FilmPlan, style: MotionStyl
     const notes: string[] = [];
     let s = 10;
     for (let i = 2; i < film.scenes.length; i++) if (film.scenes[i].kind === film.scenes[i - 1].kind && film.scenes[i].kind === film.scenes[i - 2].kind) { s -= 2; notes.push(`Escenas ${i - 1} a ${i + 1} son del mismo tipo.`); }
+    const keys = film.scenes.map((x) => `${x.kind}|${(x.title ?? x.text ?? '').toLowerCase()}`);
+    const dup = keys.filter((k, i) => keys.indexOf(k) !== i).length;
+    if (dup) { s -= 2 * dup; notes.push(`${dup} escena(s) repetida(s).`); }
     const kinds = new Set(film.scenes.map((x) => x.kind)).size;
     if (film.scenes.length >= 5 && kinds < 3) { s -= 2; notes.push('Usa más tipos de escena.'); }
     cats.push({ name: 'Variedad', score: clamp10(s), notes: notes.length ? notes : [`${kinds} tipos de escena distintos.`] });

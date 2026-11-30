@@ -76,10 +76,17 @@ describe('guion, cambios y deshacer', () => {
     expect(f.scenes!.at(-1)!.kind).toBe('cta');
   });
   it('lo que la IA inventa sale marcado como ejemplo', () => {
-    const f = E.sanitizeAiFilm({ title: 'x', scenes: [{ kind: 'portada', title: 'Hola' }, { kind: 'cifra', value: 500, title: 'clientes' }, { kind: 'cifra', value: 20, title: 'años' }] }, 'Promo con 20 años de experiencia');
+    const f = E.sanitizeAiFilm({ title: 'x', scenes: [{ kind: 'portada', title: 'Hola' }, { kind: 'cifra', value: 500, title: 'clientes' }, { kind: 'cifra', value: 20, title: 'años' }, { kind: 'titular', title: 'Llega en 30 minutos' }] }, 'Promo con 20 años de experiencia');
     expect(f.scenes![1].example).toBe(true);
     expect(f.scenes![2].example).toBeUndefined();
+    expect(f.scenes![3].example).toBe(true);
+    const sin = E.sanitizeAiFilm({ scenes: [{ kind: 'portada', title: 'A' }, { kind: 'dona', value: 93 }, { kind: 'logo', title: 'X' }, { kind: 'cta', title: 'Ya' }] }, 'Promo de café');
+    expect(sin.scenes!.map((s) => s.kind)).toEqual(['portada', 'cta']);
     expect(f.scenes!.at(-1)!.kind).toBe('cta');
+  });
+  it('el guion de la IA queda con una portada, un cierre y sin repetir', () => {
+    const f = E.sanitizeAiFilm({ scenes: [{ kind: 'portada', title: 'A' }, { kind: 'titular', title: 'B' }, { kind: 'cta', title: 'Pide', cta: 'Ya' }, { kind: 'portada', title: 'A' }, { kind: 'titular', title: 'B' }] }, 'idea');
+    expect(f.scenes!.map((s) => s.kind)).toEqual(['portada', 'titular', 'cta']);
   });
   it('«¿Cambiamos algo?» entiende pedidos y se puede deshacer', async () => {
     const film = await E.createFilm({ ...base(), title: 'Cambios' });

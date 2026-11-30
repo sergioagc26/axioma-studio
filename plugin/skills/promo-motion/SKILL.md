@@ -1,6 +1,6 @@
 ---
 name: promo-motion
-description: Crea videos promocionales animados (motion graphics con Remotion) a partir de la web o la marca de un negocio, sin material grabado - investiga la marca, propone un concepto visual distinto, anima los productos y precios, sintetiza música y efectos por código, muestra avances por placa y entrega el MP4 verificado. Úsala cuando digan «promo animada», «motion graphics», «video con Remotion», «anima los productos de…», «hazme un video con mi página web», o pasen un enlace o una marca y pidan un video sin haber grabado nada. Si traen videos grabados, usa `crear-video`.
+description: Crea videos promocionales animados (motion graphics con Remotion) a partir de la web o la marca de un negocio, sin material grabado - investiga la marca, propone un concepto visual distinto, anima los productos y precios, sintetiza música y efectos por código, muestra avances por placa y entrega el MP4 verificado. Úsala cuando digan «promo animada», «motion graphics», «video con Remotion», «anima los productos de…», «hazme un video con mi página web», o pasen un enlace o una marca y pidan un video sin haber grabado nada. Si traen videos grabados, usa `crear-video`. Si solo traen una idea y quieren un resultado rápido con estilos listos (sin investigar la web), usa `motion-graphics`.
 ---
 
 # Promo animada (motion graphics con código)

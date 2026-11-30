@@ -224,7 +224,7 @@ async function freshFree(film: Film): Promise<Film> {
 }
 
 /** Props listas para la composición «Film», con las URLs del servidor local. */
-async function filmProps(film: Film, url: (rel: string) => string, opts: { voice?: boolean; audio?: boolean; onProgress?: (m: string) => void } = {}): Promise<FilmProps> {
+export async function filmProps(film: Film, url: (rel: string) => string, opts: { voice?: boolean; audio?: boolean; onProgress?: (m: string) => void } = {}): Promise<FilmProps> {
   const { style, plan, voice } = await filmPlan(film, opts);
   const media: Record<string, string> = {};
   for (const s of film.scenes) for (const rel of [s.image, s.video, ...(s.images ?? [])]) if (rel && existsSync(path.join(filmDir(film.id), rel))) media[rel] = url(rel);

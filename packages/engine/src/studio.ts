@@ -14,7 +14,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { pipeline as pipe } from 'node:stream/promises';
-import { APP_NAME, Project } from '@axioma/schema';
+import { APP_NAME, Film, Project } from '@axioma/schema';
 import { ffmpeg } from './exec.ts';
 import * as ops from './ops.ts';
 import { P, REPO_ROOT, WORKSPACE } from './paths.ts';
@@ -286,6 +286,122 @@ async function handleReview(req: http.IncomingMessage, res: http.ServerResponse,
   return true;
 }
 
+/** Motion graphics en la app: películas, cambios, deshacer, exportar, estilos y marcas. */
+async function handleMotion(req: http.IncomingMessage, res: http.ServerResponse, url: URL, method: string): Promise<void> {
+  const M = await import('./index.ts');
+  const p = url.pathname;
+  const id = url.searchParams.get('id') ?? '';
+  const mediaUrl = (fid: string) => (rel: string) => `/motion-media/${encodeURIComponent(fid)}/${rel.split('/').map(encodeURIComponent).join('/')}`;
+  const view = async (fid: string) => {
+    const film = await M.readFilm(fid);
+    const props = await M.filmProps(film, mediaUrl(fid), { voice: false, audio: false });
+    const last = await M.lastFilmRender(fid);
+    return { film, props, history: await M.filmHistory(fid), last: last ? { ...last, url: last.file ? mediaUrl(fid)(last.file) : null } : null };
+  };
+  if (p.startsWith('/motion-media/') && method === 'GET') {
+    const [, , fid, ...rest] = p.split('/');
+    const dir = M.filmDir(decodeURIComponent(fid));
+    const file = safeJoin(dir, rest.map(decodeURIComponent).join('/'));
+    if (!file || !sendFile(req, res, file)) res.writeHead(404).end();
+    return;
+  }
+  if (p === '/api/marcas' && method === 'GET') return json(res, await M.listBrands());
+  if (p === '/api/marcas/plantilla' && method === 'POST') {
+    const b = await readBody(req);
+    const film = await M.readFilm(String(b.id));
+    const client = String(b.marca ?? film.client ?? '').trim();
+    if (!client) return json(res, { error: 'Elige la marca.' }, 400);
+    if (b.aplicar) {
+      await M.saveFilm(await M.applyClientKit(film, client), { label: `Plantilla de ${client}` });
+      return json(res, await view(film.id));
+    }
+    const t = await M.saveBrandTemplate(client, film);
+    return json(res, { ok: true, style: t.motion.style });
+  }
+  if (p === '/api/motion' && method === 'GET') {
+    const styles = await M.allMotionStyles();
+    return json(res, { films: await M.listFilms(), styles: Object.values(styles).map((st) => ({ id: st.id, name: st.name, colors: st.colors, own: st.id.startsWith('propio-') })), brands: await M.listBrands(), voices: await ttsProviders(), ia: { local: await llmReady().catch(() => false), claude: Boolean(claudeBin()) } });
+  }
+  if (p === '/api/motion/crear' && method === 'POST') {
+    const b = await readBody(req);
+    const job = startJob('crear', async (j) => {
+      const kit = b.marca ? await readKit(String(b.marca)) : null;
+      const { film: draft, note } = await M.ideaToFilm(String(b.idea ?? ''), { style: b.estilo, format: b.formato, duration: Number(b.duracion) || 25, client: b.marca || undefined, brandName: kit?.name ?? (b.marca || undefined), ia: b.ia ?? 'auto', voice: Boolean(b.voz), onProgress: (m) => (j.message = m) });
+      j.message = 'Guardando…';
+      const film = await M.createFilm(draft, { client: b.marca || undefined });
+      return { id: film.id, note };
+    });
+    return json(res, job);
+  }
+  if (p === '/api/motion/leer' && method === 'GET') return json(res, await view(id));
+  if (p === '/api/motion/guardar' && method === 'PUT') {
+    const b = await readBody(req);
+    const parsed = Film.safeParse({ ...b, id });
+    if (!parsed.success) return json(res, { error: 'Película inválida: ' + parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ') }, 400);
+    await M.saveFilm(parsed.data, { label: String(url.searchParams.get('label') ?? 'Edición') });
+    return json(res, await view(id));
+  }
+  if (p === '/api/motion/imagen' && method === 'POST') {
+    const tmp = path.join(os.tmpdir(), `axioma-motion-${Date.now()}`);
+    await mkdir(tmp, { recursive: true });
+    const file = path.join(tmp, path.basename(url.searchParams.get('filename') ?? 'imagen.png'));
+    try {
+      await pipe(req, createWriteStream(file));
+      const escena = url.searchParams.get('escena');
+      await M.attachFilmMedia(id, file, { scene: escena != null && escena !== '' ? Number(escena) : undefined, field: (url.searchParams.get('tipo') ?? undefined) as 'image' | 'video' | 'images' | 'logo' | undefined });
+    } finally { await rm(tmp, { recursive: true, force: true }); }
+    return json(res, await view(id));
+  }
+  if (p === '/api/motion/cambiar' && method === 'POST') {
+    const b = await readBody(req);
+    const r = b.rapido ? await M.quickReviseFilm(id, b.rapido) : await M.reviseFilm(id, String(b.pedido ?? ''));
+    return json(res, { label: r.label, ...(await view(id)) });
+  }
+  if (p === '/api/motion/deshacer' && method === 'POST') {
+    const r = await M.undoFilm(id);
+    return json(res, { label: `Deshice: ${r.undone}`, ...(await view(id)) });
+  }
+  if (p === '/api/motion/render' && method === 'POST') {
+    const b = await readBody(req);
+    const job = startJob('render', async (j) => {
+      const r = await M.renderFilm(id, { quality: b.calidad ?? 'alta', onProgress: (x, m) => { j.progress = x; if (m) j.message = m; } });
+      return { file: mediaUrl(id)(path.relative(M.filmDir(id), r.out).split(path.sep).join('/')), path: r.out, seconds: r.seconds };
+    });
+    return json(res, job);
+  }
+  if (p === '/api/motion/vista' && method === 'POST') {
+    const job = startJob('render', async (j) => {
+      j.message = 'Dibujando un cuadro por escena…';
+      const r = await M.filmPreviewSheet(id);
+      return { sheet: `${mediaUrl(id)('renders/vista.jpg')}?t=${Date.now()}`, path: r.sheet };
+    });
+    return json(res, job);
+  }
+  if (p === '/api/motion/evaluar' && method === 'POST') {
+    const film = await M.readFilm(id);
+    const { style, plan } = await M.filmPlan(film, { voice: false });
+    const last = await M.lastFilmRender(id);
+    const s = await M.evaluateFilm(film, plan, style, last && !last.stale ? last.path : undefined);
+    await M.saveFilm({ ...film, score: { total: s.total, at: new Date().toISOString(), file: last?.path } }, { history: false });
+    return json(res, s);
+  }
+  if (p === '/api/motion/estilos' && method === 'POST') {
+    const b = await readBody(req);
+    const st = await M.saveMotionStyle(String(b.nombre ?? ''), await M.readFilm(id));
+    return json(res, { id: st.id, name: st.name });
+  }
+  if (p === '/api/motion/borrar' && method === 'POST') {
+    // A la papelera de la app no: se mueve a una carpeta «borradas» dentro de motion-films (se puede recuperar).
+    const dir = M.filmDir(id);
+    const dest = path.join(M.filmsDir(), '.borradas', `${id}-${Date.now()}`);
+    await mkdir(path.dirname(dest), { recursive: true });
+    const { rename } = await import('node:fs/promises');
+    await rename(dir, dest);
+    return json(res, { ok: true });
+  }
+  return json(res, { error: 'No existe.' }, 404);
+}
+
 async function handle(req: http.IncomingMessage, res: http.ServerResponse) {
   const url = new URL(req.url ?? '/', 'http://x');
   if (await handleReview(req, res, url)) return;
@@ -304,6 +420,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse) {
     if (origin && new URL(origin).host !== req.headers.host) return json(res, { error: 'Origen no permitido.' }, 403);
   }
 
+  if (p === '/api/motion' || p.startsWith('/api/motion/') || p.startsWith('/api/marcas') || p.startsWith('/motion-media/')) return handleMotion(req, res, url, method);
   if (p === '/api/ping') return json(res, { app: APP_NAME });
   // Claves de los bancos gratuitos: se guardan en .env; aquí solo se dice si están puestas.
   if (p === '/api/claves' && method === 'GET') return json(res, await keyStatus());

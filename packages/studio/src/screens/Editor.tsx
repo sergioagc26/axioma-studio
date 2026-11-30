@@ -1064,7 +1064,7 @@ export const Editor: React.FC<{ ctx: Ctx }> = ({ ctx }) => {
                               </div>
               )}
           </Group>
-          <Group id="acabados" title="Acabados" hint={(() => { const n = Number(Boolean(project.finish.lowerThird)) + Number(Boolean(project.finish.watermark)) + Number(project.finish.progressBar) + Number(project.finish.grain) + Number(project.finish.vignette) + Number(project.finish.keywordZoom) + Number(project.finish.halation) + Number(project.finish.letterbox); return n ? `${n} activos` : undefined; })()}>
+          <Group id="acabados" title="Acabados" hint={(() => { const n = Number(Boolean(project.finish.lowerThird)) + Number(Boolean(project.finish.watermark)) + Number(project.finish.progressBar) + Number(project.finish.grain) + Number(project.finish.vignette) + Number(project.finish.keywordZoom) + Number(project.finish.halation) + Number(project.finish.letterbox) + Number(project.finish.leaks); return n ? `${n} activos` : undefined; })()}>
 
               <label className="row"><input type="checkbox" checked={project.finish.progressBar} onChange={(e) => store.update((p) => { p.finish.progressBar = e.target.checked; })} /> Barra de progreso arriba</label>
               <div className="col" style={{ gap: 6, paddingTop: 8, borderTop: '1px solid var(--line)' }}>
@@ -1103,6 +1103,7 @@ export const Editor: React.FC<{ ctx: Ctx }> = ({ ctx }) => {
               <label className="row"><input type="checkbox" checked={project.finish.vignette} onChange={(e) => store.update((p) => { p.finish.vignette = e.target.checked; })} /> Bordes oscuros en todo el video</label>
               <label className="row"><input type="checkbox" checked={project.finish.keywordZoom} onChange={(e) => store.update((p) => { p.finish.keywordZoom = e.target.checked; })} /> Zoom en la palabra importante de cada frase</label>
               <label className="row"><input type="checkbox" checked={project.finish.halation} onChange={(e) => store.update((p) => { p.finish.halation = e.target.checked; })} /> Brillo de cine (halo en las luces)</label>
+              <label className="row"><input type="checkbox" checked={project.finish.leaks} onChange={(e) => store.update((p) => { p.finish.leaks = e.target.checked; })} /> Destellos de luz en los cambios de escena</label>
               <label className="row"><input type="checkbox" checked={project.finish.letterbox} onChange={(e) => store.update((p) => { p.finish.letterbox = e.target.checked; })} /> Barras de cine</label>
           </Group>
           <Group id="revision" title="Revisión del cliente" hint={project.requests.filter((r) => r.status === 'pendiente').length ? `${project.requests.filter((r) => r.status === 'pendiente').length} pendiente${project.requests.filter((r) => r.status === 'pendiente').length === 1 ? '' : 's'}` : project.approval === 'aprobado' ? 'Aprobado' : undefined}>
@@ -1244,7 +1245,7 @@ export const Editor: React.FC<{ ctx: Ctx }> = ({ ctx }) => {
                   <label className="field">Fondo
                     <select value={scene.motionStyle.background} onChange={(e) => edit((s) => { s.motionStyle.background = e.target.value as typeof s.motionStyle.background; })}>
                       <option value="oscuro">Oscuro</option><option value="claro">Claro</option><option value="marca">Color de la marca</option>
-                      <option value="degradado">Degradado que se mueve</option><option value="video">Tu video desenfocado</option>
+                      <option value="degradado">Degradado que se mueve</option><option value="video">Tu video desenfocado</option><option value="pro">Pro (aurora y cristal)</option>
                     </select>
                   </label>
                   <span className="small muted">Color principal</span>
