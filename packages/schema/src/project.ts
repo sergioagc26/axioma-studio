@@ -177,7 +177,7 @@ export const Scene = z.object({
   /** Aspecto del motion graphic: se cambia sin regenerarlo. */
   motionStyle: z.object({
     /** Fondo: oscuro, claro, color de marca, degradado animado o el propio video desenfocado. */
-    background: z.enum(['oscuro', 'claro', 'marca', 'degradado', 'video']).default('oscuro'),
+    background: z.enum(['oscuro', 'claro', 'marca', 'degradado', 'video', 'pro']).default('oscuro'),
     primary: z.string().optional(),
     secondary: z.string().optional(),
     font: z.string().optional(),
@@ -309,6 +309,8 @@ export const BrandKit = z.object({
   learned: z.record(z.string(), z.number()).default({}),
   /** Ajustes de subtítulos propios del cliente (solo los que se indiquen). */
   captions: z.record(z.string(), z.any()).default({}),
+  /** Plantilla de la marca (motion graphics y edición): ver template.ts. */
+  template: z.record(z.string(), z.any()).optional(),
 });
 export type BrandKit = z.infer<typeof BrandKit>;
 
@@ -474,6 +476,8 @@ export const Project = z.object({
     halation: z.boolean().default(false),
     /** Barras de cine arriba y abajo. */
     letterbox: z.boolean().default(false),
+    /** Destellos de luz en los cambios de escena. */
+    leaks: z.boolean().default(false),
     /** LUT de color aplicado a todo el video (incluido o .cube propio). */
     lut: z.object({ name: z.string(), strength: z.number().min(0.1).max(1).default(0.8), builtin: z.string().optional() }).optional(),
     /** Rótulo con nombre y cargo (como en entrevistas), unos segundos al inicio. */
@@ -489,7 +493,7 @@ export const Project = z.object({
       size: z.number().min(0.06).max(0.3).default(0.13),
       opacity: z.number().min(0.2).max(1).default(0.85),
     }).optional(),
-  }).default({ progressBar: false, grain: false, vignette: false, keywordZoom: true, halation: false, letterbox: false }),
+  }).default({ progressBar: false, grain: false, vignette: false, keywordZoom: true, halation: false, letterbox: false, leaks: false }),
   /** Cómo y dónde se exporta. */
   export: z.object({
     /** maxima: casi sin compresión (archivos grandes); alta: la recomendada para redes; ligera: para enviar rápido. */

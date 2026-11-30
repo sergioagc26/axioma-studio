@@ -10,6 +10,7 @@ import type { CapColor, CaptionEffectSpec, Timeline, TimelineClip, TimelineOverl
 import { captionDesign, captionEffect, pickEmojis } from '@axioma/schema';
 import { chunkWords, type CaptionChunk } from './captions.ts';
 import { MotionGraphic } from './Motion.tsx';
+import { ReelLeaks } from './film/InReel.tsx';
 import { loadLocalFont } from './fonts/index.ts';
 
 export function useFont(name: string): string {
@@ -101,6 +102,7 @@ const ReelBody: React.FC<Timeline> = (t) => {
           {(o.logo && t.brand.logoSrc) || o.icons?.length ? <LogoBadge overlay={o} t={t} /> : null}
         </Sequence>
       ))}
+      {t.finish.leaks ? <ReelLeaks frames={t.clips.filter((c) => c.fromFrame > 0 && c.sceneOffsetFrames === 0).map((c) => c.fromFrame)} fps={t.fps} brand={t.brand} /> : null}
       {t.finish.halation ? <AbsoluteFill style={{ backdropFilter: 'blur(18px) brightness(1.35) saturate(1.2)', WebkitBackdropFilter: 'blur(18px) brightness(1.35) saturate(1.2)', mixBlendMode: 'screen', opacity: 0.28, pointerEvents: 'none' }} /> : null}
       {t.finish.letterbox ? (
         <AbsoluteFill style={{ pointerEvents: 'none' }}>

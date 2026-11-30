@@ -1,6 +1,7 @@
 import React from 'react';
 import { AbsoluteFill, Img, interpolate, spring, useCurrentFrame, useVideoConfig } from 'remotion';
 import type { Brand, MotionSpec } from '@axioma/schema';
+import { ProBackdrop } from './film/InReel.tsx';
 
 export const MOTION_TEMPLATES = ['barras', 'contador', 'porcentaje', 'lista', 'checklist', 'pasos', 'comparacion', 'pregunta', 'cita', 'palabras', 'logo', 'texto'] as const;
 
@@ -22,7 +23,19 @@ const Title: React.FC<{ text?: string; font: string; color: string; upper: boole
  * - logo:     { texto? }  (usa el logo o el nombre del kit)
  * - texto:    usa el texto en pantalla de la escena
  */
-export const MotionGraphic: React.FC<{ spec: MotionSpec; brand: Brand; font: string; upper: boolean; offset: number }> = ({ spec, brand: baseBrand, font, upper, offset }) => {
+/** Con fondo «pro», el gráfico va sobre una aurora animada con un panel de cristal (estilo motion graphics). */
+export const MotionGraphic: React.FC<{ spec: MotionSpec; brand: Brand; font: string; upper: boolean; offset: number }> = (props) => {
+  const { width, height } = useVideoConfig();
+  if (props.spec.style?.background !== 'pro') return <MotionGraphicInner {...props} />;
+  return (
+    <AbsoluteFill>
+      <ProBackdrop brand={props.brand} width={width} height={height} />
+      <MotionGraphicInner {...props} />
+    </AbsoluteFill>
+  );
+};
+
+const MotionGraphicInner: React.FC<{ spec: MotionSpec; brand: Brand; font: string; upper: boolean; offset: number }> = ({ spec, brand: baseBrand, font, upper, offset }) => {
   // Aspecto del gráfico: se cambia sin tocar su contenido.
   const st = spec.style ?? { background: 'oscuro', scale: 1 };
   const primary = st.primary ?? baseBrand.primary;
@@ -40,6 +53,7 @@ export const MotionGraphic: React.FC<{ spec: MotionSpec; brand: Brand; font: str
     : st.background === 'degradado' ? `linear-gradient(${(frame * 1.2) % 360}deg, ${primary}, #0B0B0D 55%, ${secondary})`
     // "video": el propio video desenfocado se ve detrás (lo pone el clip); aquí solo se oscurece.
     : st.background === 'video' ? 'rgba(0,0,0,0.5)'
+    : st.background === 'pro' ? 'transparent'
     : BG;
 
   let body: React.ReactNode = null;

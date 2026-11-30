@@ -1339,6 +1339,193 @@ export function createServer() {
     return `Render listo: ${out}\n${info.width}×${info.height} · ${info.duration.toFixed(1)} s · ${lufs.toFixed(1)} LUFS`;
   });
 
+  // ---------- Motion graphics: videos 100 % animados a partir de una idea ----------
+  /** Película por id; sin id, la más reciente. */
+  const filmId = async (ref?: string) => {
+    if (ref) return ref;
+    const all = await E.listFilms();
+    if (!all.length) throw new Error('No hay motion graphics todavía. Usa crear_motion.');
+    return all[0].id;
+  };
+  const motion = z.string().optional().describe('Id de la película (de listar_motion). Sin valor: la más reciente.');
+  const filmText = (f: S.Film) => `${f.id} · «${f.title}» · ${f.scenes.length} escenas · estilo ${f.style} · ${f.format} · ~${f.target} s${f.client ? ` · marca ${f.client}` : ''}\nCarpeta: ${E.filmDir(f.id)}\n${f.scenes.map((s, i) => `${i + 1}. ${s.kind}${s.title ? ` — ${s.title}` : ''}${s.text ? ` — ${s.text}` : ''}${s.example ? ' (EJEMPLO)' : ''}`).join('\n')}`;
+
+  tool('guia_motion', 'Guía de motion graphics: escenas, estilos, formatos, transiciones, fondos, sonido y la norma de dirección. LÉELA antes de crear un motion graphics.', {}, async () => E.motionGuide());
+
+  tool('crear_motion', 'Crea un motion graphics (video 100 % animado, sin material grabado) desde una idea o desde el guion JSON. Con «marca» toma colores, letras, logo y plantilla del kit del cliente. Después muestra vista_motion.', {
+    idea: z.string().optional().describe('De qué trata el video. Si no pasas guion, se escribe el guion con la IA (ia).'),
+    guion: z.string().optional().describe('Película en JSON: { title, style, format, target, scenes: [{ kind, title, … }] } (ver guia_motion)'),
+    estilo: z.string().optional().describe('neon, impacto, editorial, minimal, lujo, fresco, tecnologico, retro o uno propio'),
+    formato: z.enum(['9:16', '4:5', '1:1', '16:9']).optional(),
+    duracion: z.number().min(3).max(180).optional().describe('Segundos buscados (25 por defecto)'),
+    marca: z.string().optional().describe('Cliente (carpeta de la marca)'),
+    voz: z.boolean().optional().describe('Con voz en off'),
+    ia: z.enum(['auto', 'local', 'claude', 'plantilla']).optional().describe('Quién escribe el guion si solo hay idea. Si tú (Claude) escribes el guion, pásalo en «guion».'),
+  }, async ({ idea, guion, estilo, formato, duracion, marca, voz, ia }) => {
+    let draft: Record<string, unknown>;
+    let note: string | undefined;
+    if (guion) {
+      draft = JSON.parse(guion);
+      draft.writer ??= 'claude';
+      if (idea) draft.idea ??= idea;
+    } else if (idea) {
+      const kit = marca ? await E.readKit(marca) : null;
+      const r = await E.ideaToFilm(idea, { style: estilo, format: formato, duration: duracion, client: marca, brandName: kit?.name ?? marca, ia, voice: voz, onProgress: log });
+      draft = r.film as Record<string, unknown>;
+      note = r.note;
+    } else throw new Error('Pasa una idea o el guion.');
+    if (estilo) draft.style = estilo;
+    if (formato) draft.format = formato;
+    if (duracion) draft.target = duracion;
+    if (voz != null) draft.voice = { ...(draft.voice as object), enabled: voz };
+    const film = await E.createFilm(draft, { client: marca });
+    return `${note ? `${note}\n` : ''}Creada.\n${filmText(film)}\n\nSiguiente: vista_motion para revisar antes de exportar.`;
+  });
+
+  tool('listar_motion', 'Lista los motion graphics creados, más recientes primero.', { limite: z.number().int().min(1).max(50).default(15) }, async ({ limite }) => {
+    const all = await E.listFilms();
+    return all.length ? all.slice(0, limite).map((f) => `${f.id} · «${f.title}» · ${f.scenes} escenas · ${f.style} · ${f.format}${f.score != null ? ` · nota ${f.score}` : ''}${f.lastRender ? ' · exportado' : ''}`).join('\n') : 'No hay motion graphics todavía.';
+  });
+
+  tool('leer_motion', 'Guion JSON completo de una película (para editarlo con editar_motion).', { motion }, async ({ motion: m }) => JSON.stringify(await E.readFilm(await filmId(m)), null, 2));
+
+  tool('editar_motion', 'Cambia la película: campos generales (title, style, format, target, pace, fps, music, sfx, voice, finish, styleOverride), una escena (escena + cambios), agregar/quitar/mover escenas, o un pedido en palabras («más rápido», «otro look»). Todo se puede deshacer (deshacer: true).', {
+    motion,
+    cambios: z.string().optional().describe('JSON con los campos a cambiar (de la película, o de la escena si pasas «escena»)'),
+    escena: z.number().int().min(1).optional().describe('Número de escena (1 = la primera)'),
+    agregar: z.string().optional().describe('JSON de una escena nueva; va después de «escena» (o al final)'),
+    quitar: z.boolean().optional().describe('Quita la escena indicada'),
+    mover_a: z.number().int().min(1).optional().describe('Mueve la escena indicada a esta posición'),
+    pedido: z.string().optional().describe('Cambio en palabras normales («¿Cambiamos algo?»)'),
+    deshacer: z.boolean().optional().describe('Deshace el último cambio'),
+  }, async ({ motion: m, cambios, escena, agregar, quitar, mover_a, pedido, deshacer }) => {
+    const id = await filmId(m);
+    if (deshacer) { const r = await E.undoFilm(id); return `Deshice: ${r.undone}.\n${filmText(r.film)}`; }
+    if (pedido) { const r = await E.reviseFilm(id, pedido); return `${r.label}.\n${filmText(r.film)}`; }
+    const film = await E.readFilm(id);
+    const i = escena ? escena - 1 : -1;
+    if (escena && !film.scenes[i]) throw new Error(`No existe la escena ${escena}.`);
+    let label = 'Cambio';
+    if (agregar) {
+      const sc = S.FilmScene.parse({ id: S.sceneId(film.scenes.length), ...JSON.parse(agregar) });
+      if (sc.kind === 'libre' && sc.code) sc.compiled = await E.compileFreeScene(sc.code);
+      film.scenes.splice(escena ? escena : film.scenes.length, 0, sc);
+      label = 'Escena nueva';
+    } else if (quitar && escena) {
+      if (film.scenes.length < 2) throw new Error('La película necesita al menos una escena.');
+      film.scenes.splice(i, 1);
+      label = `Quité la escena ${escena}`;
+    } else if (mover_a && escena) {
+      const [sc] = film.scenes.splice(i, 1);
+      film.scenes.splice(Math.min(mover_a - 1, film.scenes.length), 0, sc);
+      label = `Moví la escena ${escena}`;
+    } else if (cambios) {
+      const patch = JSON.parse(cambios) as Record<string, unknown>;
+      if (escena) {
+        const sc = S.FilmScene.parse({ ...film.scenes[i], ...patch, id: film.scenes[i].id });
+        if (sc.kind === 'libre' && sc.code) sc.compiled = await E.compileFreeScene(sc.code);
+        film.scenes[i] = sc;
+        label = `Escena ${escena}`;
+      } else {
+        delete patch.id; delete patch.scenes;
+        Object.assign(film, S.Film.parse({ ...film, ...patch }));
+      }
+    } else throw new Error('No dijiste qué cambiar.');
+    return `${label}.\n${filmText(await E.saveFilm(film, { label }))}`;
+  });
+
+  tool('imagen_motion', 'Agrega a la película una foto, captura, video o logo (ruta de un archivo de este computador). Con «escena» lo pone en esa escena (producto, dispositivo, clip, galeria, logo).', {
+    motion, archivo: z.string().describe('Ruta del archivo'),
+    escena: z.number().int().min(1).optional(),
+    tipo: z.enum(['image', 'video', 'images', 'logo']).optional().describe('Dónde va: image (foto), video, images (se suma a la galería) o logo de la marca'),
+  }, async ({ motion: m, archivo, escena, tipo }) => {
+    const r = await E.attachFilmMedia(await filmId(m), archivo, { scene: escena ? escena - 1 : undefined, field: tipo });
+    return `Guardado en ${r.rel}.\n${filmText(r.film)}`;
+  });
+
+  tool('vista_motion', 'Hoja con un cuadro por escena, ANTES de exportar (rápido, sin sonido). Mírala (Read de la ruta) y corrige textos cortados, contraste o huecos.', { motion }, async ({ motion: m }) => {
+    const r = await E.filmPreviewSheet(await filmId(m));
+    return `Hoja: ${r.sheet}\n(un cuadro por escena, en orden)`;
+  });
+
+  tool('renderizar_motion', 'Exporta la película a MP4 con música y efectos sintetizados (y voz si está activa). Después usa fotogramas_motion y evaluar_motion.', {
+    motion, calidad: z.enum(['borrador', 'alta', 'maxima', '4k']).default('alta'),
+  }, async ({ motion: m, calidad }) => {
+    let last = -1;
+    const r = await E.renderFilm(await filmId(m), { quality: calidad, onProgress: (p) => { const s = Math.floor(p * 10); if (s !== last) { last = s; log(`motion ${Math.round(p * 100)} %`); } } });
+    return `Video: ${r.out}\n${r.width}×${r.height}, ${r.seconds.toFixed(1)} s, ${await E.fileMb(r.out)} MB.\nSiguiente: fotogramas_motion y evaluar_motion.`;
+  });
+
+  tool('fotogramas_motion', 'Fotogramas repartidos del MP4 exportado, en una hoja, para revisarlo (Read de la ruta).', {
+    motion, video: z.string().optional().describe('Ruta del MP4; sin valor, el último exportado'), cantidad: z.number().int().min(4).max(30).default(12),
+  }, async ({ motion: m, video, cantidad }) => {
+    const file = video ?? (await E.lastFilmRender(await filmId(m)))?.path;
+    if (!file) throw new Error('Todavía no se exportó: usa renderizar_motion.');
+    return `Hoja: ${await E.videoFramesSheet(file, { count: cantidad })}`;
+  });
+
+  tool('evaluar_motion', 'Nota de calidad de 1 a 10 por categoría (lectura, ritmo, contraste, estructura, variedad, datos, marca, sonido y el archivo). Con menos de 8 NO se entrega: corrige y vuelve a evaluar.', { motion }, async ({ motion: m }) => {
+    const id = await filmId(m);
+    const film = await E.readFilm(id);
+    const { style, plan } = await E.filmPlan(film, { voice: film.voice.enabled });
+    const last = await E.lastFilmRender(id);
+    const s = await E.evaluateFilm(film, plan, style, last && !last.stale ? last.path : undefined);
+    await E.saveFilm({ ...film, score: { total: s.total, at: new Date().toISOString(), file: last?.path } }, { history: false });
+    return `${E.formatScore(s)}${!last ? '\n(Aún sin exportar: la nota no revisa el archivo.)' : last.stale ? '\n(El MP4 es de antes del último cambio: exporta de nuevo.)' : ''}`;
+  });
+
+  tool('unir_motion', 'Pone el motion graphics como apertura o cierre de un video ya exportado (un reel, por ejemplo).', {
+    motion, video: z.string().describe('Ruta del video al que se une'), posicion: z.enum(['apertura', 'cierre']).default('cierre'),
+  }, async ({ motion: m, video, posicion }) => {
+    const id = await filmId(m);
+    const last = await E.lastFilmRender(id);
+    if (!last) throw new Error('Exporta primero el motion graphics (renderizar_motion).');
+    const style = await E.filmStyle(await E.readFilm(id));
+    return `Listo: ${await E.joinFilmWithVideo(video, last.path, { position: posicion, pad: style.colors.bg })}`;
+  });
+
+  tool('broll_animado', 'B-roll animado encima de un reel hablado: la escena muestra una animación (cifra si hay un número, si no texto cinético) mientras la voz sigue igual.', {
+    proyecto, escenas: z.array(z.number().int().min(1)).min(1).describe('Números de escena (1 = la primera)'),
+    texto: z.string().optional().describe('Texto a animar (si no, el texto en pantalla o la frase de la escena)'),
+    estilo: z.string().optional(),
+  }, async ({ proyecto: p, escenas, texto, estilo }) => {
+    const r = await E.animatedBroll(await resolveProject(p), escenas, { text: texto, style: estilo, onProgress: log });
+    return r.map((x) => `Escena ${x.scene}: ${x.file}`).join('\n');
+  });
+
+  tool('graficos_pro', 'Gráficos del reel (escenas de motion y texto) con el aspecto Pro: aurora animada y panel de cristal.', { proyecto, activar: z.boolean().default(true) }, async ({ proyecto: p, activar }) => {
+    const n = await E.setProGraphics(await resolveProject(p), activar);
+    return n ? `${activar ? 'Pro' : 'Normal'} en ${n} gráfico(s).` : 'El reel no tiene escenas de motion ni de texto.';
+  });
+
+  tool('destellos_reel', 'Destellos de luz en los cambios de escena de un reel.', { proyecto, activar: z.boolean().default(true) }, async ({ proyecto: p, activar }) => {
+    await E.setReelLeaks(await resolveProject(p), activar);
+    return activar ? 'Destellos activados.' : 'Destellos quitados.';
+  });
+
+  tool('listar_marcas', 'Marcas con kit (colores, letras, logo) y si tienen plantilla de motion graphics.', {}, async () => {
+    const all = await E.listBrands();
+    return all.length ? all.map((b) => `${b.id} · ${b.name} · ${b.colors.primary}/${b.colors.secondary} · ${b.fonts.heading}${b.logo ? ' · con logo' : ''}${b.template ? ` · plantilla ${b.templateStyle}` : ''}`).join('\n') : 'No hay marcas con kit.';
+  });
+
+  tool('guardar_plantilla_marca', 'Guarda el diseño de una película (estilo, colores, letras, fondo, transiciones, música) como plantilla de la marca: los siguientes videos salen igual.', {
+    motion, marca: z.string().optional().describe('Cliente; sin valor, el de la película'),
+  }, async ({ motion: m, marca }) => {
+    const film = await E.readFilm(await filmId(m));
+    const client = marca ?? film.client;
+    if (!client) throw new Error('Di de qué marca es la plantilla.');
+    const t = await E.saveBrandTemplate(client, film);
+    return `Plantilla de ${client} guardada (estilo ${t.motion.style}).`;
+  });
+
+  tool('aplicar_plantilla_marca', 'Aplica a una película el diseño guardado de una marca (y sus colores, letras y logo).', {
+    motion, marca: z.string().describe('Cliente'),
+  }, async ({ motion: m, marca }) => {
+    const film = await E.readFilm(await filmId(m));
+    const next = await E.saveFilm(await E.applyClientKit(film, marca), { label: `Plantilla de ${marca}` });
+    return `Aplicada.\n${filmText(next)}`;
+  });
+
   return server;
 }
 

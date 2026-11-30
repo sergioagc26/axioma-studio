@@ -5,6 +5,11 @@ import { CaptionStyle, safeZone } from '@axioma/schema';
 import { Reel } from './Reel.tsx';
 import { Slide, type SlideProps } from './Slide.tsx';
 import { AxiClip, AxiEstados, AxiIntro, type AxiClipProps } from './AxiScenes.tsx';
+import { Film } from './film/Film.tsx';
+import { FILM_FORMATS, MOTION_STYLES, parseFilm, planFilm, type FilmProps } from '@axioma/schema';
+
+const demoFilm = parseFilm({ title: 'Demo', style: 'editorial', scenes: [{ kind: 'portada', title: 'Motion graphics', subtitle: 'Escena de ejemplo' }, { kind: 'cta', title: 'Pruébalo', cta: 'Empezar' }] });
+const filmDemo: FilmProps = { film: demoFilm, style: MOTION_STYLES.editorial, plan: planFilm(demoFilm, MOTION_STYLES.editorial), media: {} };
 
 const empty: Timeline = {
   width: 1080,
@@ -59,6 +64,17 @@ export const Root: React.FC = () => (
       fps: props.fps,
       durationInFrames: props.durationInFrames,
     })}
+  />
+  {/* Motion graphics: películas 100 % animadas (ver schema/film.ts). */}
+  <Composition
+    id="Film"
+    component={Film}
+    defaultProps={filmDemo}
+    width={FILM_FORMATS['9:16'].width}
+    height={FILM_FORMATS['9:16'].height}
+    fps={30}
+    durationInFrames={90}
+    calculateMetadata={({ props }) => ({ width: props.plan.width, height: props.plan.height, fps: props.plan.fps, durationInFrames: props.plan.durationInFrames })}
   />
   {/* Axi, el personaje de la marca: un estado suelto, la entrada de la app y la hoja de estados. */}
   <Composition id="Axi" component={AxiClip} defaultProps={{ state: 'despierto', background: 'transparente' } as AxiClipProps} width={512} height={512} fps={30} durationInFrames={120} />

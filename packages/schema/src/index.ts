@@ -15,3 +15,5 @@ export * from './srt.ts';
 export * from './guion.ts';
 export * from './briefx.ts';
 export * from './zones.ts';
+export * from './film.ts';
+export * from './template.ts';

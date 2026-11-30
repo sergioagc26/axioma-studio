@@ -285,6 +285,44 @@ program
     console.log(`${info.width}×${info.height} · ${info.fps.toFixed(2)} fps · ${info.duration.toFixed(2)} s · ${(await measureLufs(file)).toFixed(1)} LUFS`);
   });
 
+program
+  .command('motion')
+  .argument('<idea>', 'de qué trata el video (entre comillas)')
+  .option('-f, --formato <formato>', 'formato: 9:16, 4:5, 1:1 o 16:9', '9:16')
+  .option('-e, --estilo <estilo>', 'estilo: neon, impacto, editorial, minimal, lujo, fresco, tecnologico, retro (o uno propio)', 'editorial')
+  .option('-d, --duracion <segundos>', 'duración buscada en segundos', '25')
+  .option('-m, --marca <marca>', 'marca (cliente): toma sus colores, letras, logo y plantilla')
+  .option('--calidad <calidad>', 'borrador, alta, maxima o 4k', 'alta')
+  .option('--voz [proveedor]', 'con voz en off (elevenlabs, fish, qwen, piper o sistema)')
+  .option('--ia <ia>', 'quién escribe el guion: auto, local, claude o plantilla', 'auto')
+  .option('--sin-render', 'solo crear el guion y la hoja de vista previa')
+  .description('Motion graphics: un video 100 % animado a partir de una idea, sin material grabado')
+  .action(async (idea, o) => {
+    const M = await import('./index.ts');
+    const say = (m: string) => console.log(`· ${m}`);
+    const { film: draft, note } = await M.ideaToFilm(idea, { style: o.estilo, format: o.formato, duration: Number(o.duracion) || 25, client: o.marca, brandName: o.marca ? (await M.readKit(o.marca))?.name ?? o.marca : undefined, ia: o.ia, voice: Boolean(o.voz), onProgress: say });
+    if (note) say(note);
+    if (o.voz && typeof o.voz === 'string') draft.voice = { enabled: true, provider: o.voz };
+    const film = await M.createFilm(draft, { client: o.marca });
+    console.log(`✓ Película ${film.id} · ${film.scenes.length} escenas · estilo ${film.style} · guion: ${film.writer}`);
+    console.log(`  ${M.filmDir(film.id)}`);
+    if (o.sinRender) {
+      const v = await M.filmPreviewSheet(film.id);
+      console.log(`✓ Vista previa: ${v.sheet}`);
+      return;
+    }
+    let last = -1;
+    const r = await M.renderFilm(film.id, { quality: o.calidad, onProgress: (p, m) => { const pc = Math.floor(p * 10); if (pc !== last) { last = pc; say(`${Math.round(p * 100)} % ${m ?? ''}`); } } });
+    console.log(`✓ Video: ${r.out} (${r.width}×${r.height}, ${r.seconds.toFixed(1)} s)`);
+    const sheet = await M.videoFramesSheet(r.out);
+    console.log(`✓ Fotogramas: ${sheet}`);
+    const { style, plan } = await M.filmPlan(film, { voice: film.voice.enabled });
+    const score = await M.evaluateFilm(film, plan, style, r.out);
+    await M.saveFilm({ ...film, score: { total: score.total, at: new Date().toISOString(), file: r.out } }, { history: false });
+    console.log(M.formatScore(score));
+    if (!score.pass) process.exitCode = 2;
+  });
+
 program.parseAsync().catch((e) => {
   console.error(`\n✗ ${e instanceof Error ? e.message : e}`);
   process.exit(1);
