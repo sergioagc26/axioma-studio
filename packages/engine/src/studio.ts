@@ -74,6 +74,7 @@ import { Guion, PROJECT_SHAPES, guionMarkdown, type ProjectShape } from '@axioma
 import { brandFor, lastExport, recordExport, renderProject, timelineExtras } from './render.ts';
 import { buildMontage, createMontage, detectShots, asMontage } from './montage.ts';
 import { safeJoin, sendFile } from './server.ts';
+import { IDEAS_DIR, RADAR_DIR, RADAR_ORDERS, listIdeas, radarProfile, saveIdea, saveRadar, transcribePost, type RadarOrder } from './radar.ts';
 import { ORDER_QUESTIONS, READY_DIR, ensureInbox, findOrder, listOrders, makeOrder, orderFolder, parseOrder, saveOrderText } from './inbox.ts';
 import { createProject, readProject, readTranscript, writeProject } from './store.ts';
 import { emptyTrash, listTrash, restoreTrash } from './trash.ts';
@@ -318,6 +319,41 @@ async function handleMotion(req: http.IncomingMessage, res: http.ServerResponse,
     const t = await M.saveBrandTemplate(client, film);
     return json(res, { ok: true, style: t.motion.style });
   }
+  // Radar de virales (va por este manejador: ver el filtro de rutas). Solo lee.
+  if (p === '/api/radar' && method === 'POST') {
+    const b = await readBody(req);
+    const orden = (RADAR_ORDERS as readonly string[]).includes(String(b.orden)) ? String(b.orden) as RadarOrder : 'puntaje';
+    try {
+      const r = await radarProfile(String(b.url ?? ''), { orden, max: Number(b.max) || 40, desde: b.desde || undefined, hasta: b.hasta || undefined });
+      const files = await saveRadar(r);
+      return json(res, { ...r, csv: path.basename(files.csv) });
+    } catch (e) { return json(res, { error: (e as Error).message }, 400); }
+  }
+  if (p === '/api/radar/archivo' && method === 'GET') {
+    const name = String(url.searchParams.get('f') ?? '');
+    const file = /\.(csv|json)$/.test(name) ? safeJoin(RADAR_DIR, name) : null;
+    if (!file || !sendFile(req, res, file, { 'Content-Disposition': `attachment; filename="${path.basename(file)}"` })) res.writeHead(404).end();
+    return;
+  }
+  if (p === '/api/radar/transcribir' && method === 'POST') {
+    const tmp = path.join(os.tmpdir(), `axioma-transcribir-${Date.now()}`);
+    try {
+      const r = await transcribePost(String((await readBody(req)).url ?? ''), tmp);
+      return json(res, r);
+    } catch (e) { return json(res, { error: (e as Error).message }, 400); } finally { await rm(tmp, { recursive: true, force: true }); }
+  }
+  if (p === '/api/ideas' && method === 'GET') return json(res, await listIdeas());
+  if (p === '/api/ideas' && method === 'POST') {
+    const b = await readBody(req);
+    try { return json(res, await saveIdea(String(b.url ?? ''), { nota: b.nota || undefined })); } catch (e) { return json(res, { error: (e as Error).message }, 400); }
+  }
+  if (p.startsWith('/api/ideas/video/') && method === 'GET') {
+    const id = decodeURIComponent(p.slice('/api/ideas/video/'.length));
+    const idea = (await listIdeas()).find((i) => i.id === id);
+    const file = idea?.video ? safeJoin(IDEAS_DIR, path.relative(IDEAS_DIR, idea.video)) : null;
+    if (!file || !sendFile(req, res, file)) res.writeHead(404).end();
+    return;
+  }
   if (p === '/api/motion' && method === 'GET') {
     const styles = await M.allMotionStyles();
     return json(res, { films: await M.listFilms(), styles: Object.values(styles).map((st) => ({ id: st.id, name: st.name, colors: st.colors, own: st.id.startsWith('propio-') })), brands: await M.listBrands(), voices: await ttsProviders(), ia: { local: await llmReady().catch(() => false), claude: Boolean(claudeBin()) } });
@@ -420,7 +456,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse) {
     if (origin && new URL(origin).host !== req.headers.host) return json(res, { error: 'Origen no permitido.' }, 403);
   }
 
-  if (p === '/api/motion' || p.startsWith('/api/motion/') || p.startsWith('/api/marcas') || p.startsWith('/motion-media/')) return handleMotion(req, res, url, method);
+  if (p === '/api/motion' || p.startsWith('/api/motion/') || p.startsWith('/api/marcas') || p.startsWith('/motion-media/') || p.startsWith('/api/radar') || p.startsWith('/api/ideas')) return handleMotion(req, res, url, method);
   if (p === '/api/ping') return json(res, { app: APP_NAME });
   // Claves de los bancos gratuitos: se guardan en .env; aquí solo se dice si están puestas.
   if (p === '/api/claves' && method === 'GET') return json(res, await keyStatus());

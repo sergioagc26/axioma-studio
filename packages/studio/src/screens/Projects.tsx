@@ -340,6 +340,7 @@ export const Projects: React.FC<{ ctx: Ctx }> = ({ ctx }) => {
         <div className="row">
           <button className="btn rect" onClick={() => setReelOpen(true)} title="Guion, avatar y duración: la app hace todo el reel"><Icon name="sparkle" />Reel con avatar</button>
           <a className="btn rect" href="#/motion" title="Un video 100 % animado a partir de una idea, sin grabar nada"><Icon name="motion" />Motion graphics</a>
+          <a className="btn rect" href="#/radar" title="Mira qué videos de un perfil superaron lo normal y expórtalos a Excel"><Icon name="chart" />Radar de virales</a>
           <a className="btn rect" href="#/pedidos" title="Deja lo que grabaste y la app hace el video sola"><Icon name="folder" />Para editar</a>
           <a className="btn rect" href="#/calendario"><Icon name="calendar" />Calendario</a>
           <details className="more ajustes" ref={ajustes}>
