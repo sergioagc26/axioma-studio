@@ -286,6 +286,22 @@ program
   });
 
 program
+  .command('radar')
+  .argument('<perfil>', 'link del perfil (tiktok.com/@cuenta, youtube.com/@canal/shorts, instagram.com/cuenta)')
+  .option('-o, --orden <orden>', 'puntaje, vistas, likes, comentarios, compartidos, recientes o antiguos', 'puntaje')
+  .option('-n, --max <n>', 'cuántas publicaciones leer', '40')
+  .option('--desde <fecha>', 'AAAA-MM-DD')
+  .option('--hasta <fecha>', 'AAAA-MM-DD')
+  .description('Radar de virales: ordena las publicaciones de un perfil y exporta a Excel/Sheets')
+  .action(async (url, o) => {
+    const { RADAR_ORDERS, radarProfile, radarText, saveRadar } = await import('./radar.ts');
+    if (!(RADAR_ORDERS as readonly string[]).includes(o.orden)) throw new Error(`Orden no válido. Usa: ${RADAR_ORDERS.join(', ')}`);
+    const r = await radarProfile(url, { orden: o.orden, max: Number(o.max), desde: o.desde, hasta: o.hasta });
+    const files = await saveRadar(r);
+    console.log(`${radarText(r, 15)}\n\nExcel/Sheets: ${files.csv}\nJSON: ${files.json}`);
+  });
+
+program
   .command('motion')
   .argument('<idea>', 'de qué trata el video (entre comillas)')
   .option('-f, --formato <formato>', 'formato: 9:16, 4:5, 1:1 o 16:9', '9:16')

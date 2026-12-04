@@ -601,6 +601,46 @@ export function createServer() {
     return `Preset guardado: ${preset.id} (${preset.name}) para ${p.client ?? 'personal'}.`;
   });
 
+  tool('radar_perfil', 'Radar de virales: lee las publicaciones públicas de un perfil (TikTok, YouTube @canal/shorts; Instagram solo si la persona activó su sesión) y las ordena por puntaje viral (vistas ÷ lo normal del creador), vistas, likes, comentarios, compartidos, recientes o antiguos, con filtro de fechas. Guarda un CSV para Excel/Google Sheets y un JSON en workspace/radar. Solo lee: no publica ni interactúa. Sirve para encontrar ideas que ya funcionaron y analizarlas con analizar_referencia o guardarlas con guardar_idea.', {
+    url: z.string().describe('Link del perfil: https://www.tiktok.com/@cuenta, https://www.youtube.com/@canal/shorts o https://www.instagram.com/cuenta'),
+    orden: z.enum(E.RADAR_ORDERS).default('puntaje'),
+    max: z.number().int().min(5).max(300).default(40).describe('Cuántas publicaciones recientes leer'),
+    desde: z.string().optional().describe('AAAA-MM-DD'),
+    hasta: z.string().optional().describe('AAAA-MM-DD'),
+    mostrar: z.number().int().min(1).max(50).default(10),
+  }, async ({ url, orden, max, desde, hasta, mostrar }) => {
+    const r = await E.radarProfile(url, { orden, max, desde, hasta });
+    const files = await E.saveRadar(r);
+    return `${E.radarText(r, mostrar)}\n\nExcel/Sheets: ${files.csv}\nJSON: ${files.json}`;
+  });
+
+  tool('guardar_idea', 'Guarda en el disco un video que inspira (con su texto, cifras y transcripción): queda aunque el creador lo borre. Se guarda en workspace/ideas-guardadas. Úsalo solo con videos que la persona quiera tomar como referencia; nunca para republicar contenido ajeno.', {
+    url: z.string().describe('Link del video (reel, TikTok o Short)'),
+    nota: z.string().optional().describe('Por qué se guarda o qué idea se quiere sacar'),
+    transcribir: z.boolean().default(true),
+  }, async ({ url, nota, transcribir }) => {
+    const i = await E.saveIdea(url, { nota, transcribir });
+    return `Guardada: ${i.id}\n${i.source.author ?? ''} · ${i.source.views ?? '—'} vistas · ${i.source.likes ?? '—'} likes\nVideo: ${i.video}${i.transcripcion ? `\nDice: ${i.transcripcion.slice(0, 600)}` : '\n(No se detectó voz.)'}`;
+  });
+
+  tool('ideas_guardadas', 'Lista las ideas (videos) guardadas con guardar_idea, las más nuevas primero.', {
+    limite: z.number().int().min(1).max(100).default(20),
+  }, async ({ limite }) => {
+    const all = await E.listIdeas();
+    if (!all.length) return 'No hay ideas guardadas todavía. Usa guardar_idea con el link de un video.';
+    return all.slice(0, limite).map((i) => `${i.id} · ${i.source.platform} · ${i.source.author ?? ''} · ${i.source.views ?? '—'} vistas${i.nota ? ` · nota: ${i.nota}` : ''}\n   ${i.source.url}\n   ${i.video ?? ''}`).join('\n');
+  });
+
+  tool('transcribir_publicacion', 'Transcribe lo que se dice en una publicación (reel, TikTok o Short) a partir de su link, sin guardarla. Útil para estudiar un gancho o un guion que funcionó.', {
+    url: z.string(),
+  }, async ({ url }) => {
+    const tmp = path.join(os.tmpdir(), `axioma-transcribir-${Date.now()}`);
+    try {
+      const { source, texto } = await E.transcribePost(url, tmp);
+      return `${source.author ?? ''} · ${source.views ?? '—'} vistas\n${source.caption ? `Texto de la publicación: ${source.caption.slice(0, 500)}\n` : ''}${texto ? `Lo que dice: ${texto}` : 'No se detectó voz en el video.'}`;
+    } finally { await rm(tmp, { recursive: true, force: true }); }
+  });
+
   tool(
     'analizar_referencia',
     'Analiza el ESTILO de un video de referencia (ritmo de cortes, tempo, paleta) y extrae 8 fotogramas. Después mira 3–4 fotogramas con tu herramienta de lectura de imágenes para describir subtítulos (posición, mayúsculas, palabras por línea, color de resaltado) y elegir la fuente más parecida de la lista disponible. Luego guarda el estilo con guardar_preset. Nunca copies el contenido (textos, clips, música) de la referencia.',

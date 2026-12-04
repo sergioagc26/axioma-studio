@@ -15,7 +15,7 @@ import type { ReferenceReport } from './reference.ts';
  */
 export type RefSource = NonNullable<ReferenceReport['source']>;
 
-const YTDLP = process.env.SE_YTDLP ?? 'yt-dlp';
+export const YTDLP = process.env.SE_YTDLP ?? 'yt-dlp';
 
 /**
  * Sesión de Instagram para leer perfiles y reels que piden iniciar sesión. Apagada por defecto.
@@ -62,7 +62,7 @@ export async function removeIgCookies(): Promise<{ mode: IgSessionMode; hasFile:
 }
 
 /** Lo que se le pasa a yt-dlp para usar la sesión (solo con links de Instagram). */
-async function igAuthArgs(platform: string): Promise<string[]> {
+export async function igAuthArgs(platform: string): Promise<string[]> {
   if (platform !== 'instagram') return [];
   const { mode, hasFile } = await igSession();
   if (mode === 'archivo') return hasFile ? ['--cookies', IG_COOKIES] : [];
@@ -85,7 +85,7 @@ export function linkKind(raw: string): { url: string; platform: string; profile:
 }
 
 /** Mensaje claro cuando yt-dlp no puede bajar el video. */
-function downloadError(e: unknown, platform: string, profile: boolean, withSession = false): Error {
+export function downloadError(e: unknown, platform: string, profile: boolean, withSession = false): Error {
   const msg = e instanceof Error ? e.message : String(e);
   if (/Operation not permitted.*Cookies|Cookies\.binarycookies/i.test(msg)) return new Error('macOS no deja leer la sesión de Safari. En Ajustes del Sistema › Privacidad y seguridad › Acceso total al disco, activa la app con la que abres Axioma (Terminal), o usa Chrome o el archivo de sesión.');
   if (/could not find .*cookies database|failed to load cookies|no such file.*Cookies/i.test(msg)) return new Error('En este computador ese navegador no tiene una sesión abierta. Inicia sesión en Instagram en ese navegador, o sube el archivo de tu sesión.');
@@ -174,7 +174,7 @@ export function copyFromWish(wish?: string): NonNullable<ReferenceReport['copy']
 }
 
 /** Qué dice la persona del video (si habla), con Whisper, local. */
-async function spoken(file: string, tmp: string): Promise<string | undefined> {
+export async function spoken(file: string, tmp: string): Promise<string | undefined> {
   const wav = path.join(tmp, 'voz16k.wav');
   try {
     await extractWav16k(file, wav);

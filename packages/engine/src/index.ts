@@ -83,3 +83,4 @@ export * from './filmrevise.ts';
 export * from './director.ts';
 export * from './brandtemplate.ts';
 export * from './animbroll.ts';
+export * from './radar.ts';
