@@ -96,7 +96,9 @@ export function downloadError(e: unknown, platform: string, profile: boolean, wi
     if (withSession && platform === 'instagram') return new Error('Instagram no aceptó tu sesión: puede que se haya cerrado o vencido, o que Instagram pida verificar la cuenta. Abre instagram.com, confirma que entras bien y vuelve a exportar el archivo (o vuelve a iniciar sesión en ese navegador).');
     return new Error(platform === 'instagram' && profile
       ? 'Instagram no deja ver los perfiles sin iniciar sesión. Activa «Usar mi sesión de Instagram» (arriba) o pega el link de cada reel (Compartir › Copiar enlace).'
-      : 'Esa red pidió iniciar sesión o el video es privado. Prueba con el link de un video público, o descárgalo y súbelo.');
+      : profile
+        ? 'No pude leer ese perfil: revisa que el nombre de la cuenta esté bien escrito (por ejemplo https://www.tiktok.com/@natgeo) y que sea pública.'
+        : 'Esa red pidió iniciar sesión o el video es privado. Prueba con el link de un video público, o descárgalo y súbelo.');
   }
   if (/Unsupported URL|is not a valid URL/i.test(msg)) return new Error('Ese link no es de un video que la app sepa bajar. Pega el link de un reel, TikTok o Short.');
   if (/File is larger than max-filesize/i.test(msg)) return new Error('El video es demasiado grande para usarlo de referencia (más de 300 MB).');
