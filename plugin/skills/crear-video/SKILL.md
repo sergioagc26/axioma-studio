@@ -129,7 +129,7 @@ Corrige lo que veas y vuelve a renderizar. Si algo no pudiste comprobar (por eje
 2. Cuéntalo en pocas líneas, sin palabras técnicas: qué hace el video, qué decidiste (música, voz, orden) y qué no pudiste verificar.
 3. Pregunta con opciones: **Aprobado · Cambiar la música · Cambiar el orden o las tomas · Otros cambios**.
 4. Cada cambio: aplica con `editar_escena`, `reordenar_escenas`, `poner_musica`, `poner_efecto`, `ajustar_subtitulos`, etc., revisa de nuevo (fase 6) y vuelve a entregar. Las versiones anteriores quedan guardadas (`listar_versiones`, `restaurar_version`).
-5. Solo con un «aprobado» claro: `marcar_estado` como aprobado. **Nada se publica sin que la persona lo pida y confirme** (`revisar_publicacion` primero, `publicar_en_redes` solo con su sí y, para clientes, después de que el cliente apruebe). Si el video lleva una persona o un avatar generado por IA, avisa que debe publicarse indicando que es hecho con IA.
+5. Solo con un «aprobado» claro: `marcar_estado` como aprobado. **Nada se publica sin que la persona lo pida y confirme** (`revisar_publicacion` primero, `publicar_en_redes` solo con su sí y, para clientes, después de que el cliente apruebe; en TikTok eso envía un borrador a la bandeja y la persona lo publica desde la app de TikTok). Si el video lleva una persona o un avatar generado por IA, avisa que debe publicarse indicando que es hecho con IA.
 
 ## Reglas que no se rompen
 

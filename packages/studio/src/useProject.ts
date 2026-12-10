@@ -292,7 +292,7 @@ export async function askAssistant(projectId: string, text: string, sceneId: str
   return done.result as { text: string; saved?: boolean };
 }
 
-/** Redes donde la app puede publicar. Hoy solo Instagram; TikTok queda para después. */
+/** Redes donde la app puede publicar: Instagram, páginas de Facebook y TikTok (como borrador en la bandeja). */
 export type Red = 'instagram' | 'facebook' | 'tiktok';
 
 /**

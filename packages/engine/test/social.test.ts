@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -5,14 +6,14 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { Project } from '@axioma/schema';
 
 // Todo ocurre en una carpeta temporal: ni el workspace ni el .env reales se tocan, y no hay
-// ninguna llamada real a Meta (fetch está simulado; lo que no sea Meta simulado, falla).
+// ninguna llamada real a Meta ni a TikTok (fetch está simulado; lo que no sea Meta o TikTok simulados, falla).
 const ws = mkdtempSync(path.join(os.tmpdir(), 'axioma-social-'));
 const envFile = path.join(ws, 'env-de-prueba');
 const port = 4960 + Math.floor(Math.random() * 30);
 process.env.SE_WORKSPACE = ws;
 process.env.SE_ENV_FILE = envFile;
 process.env.SE_STUDIO_PORT = String(port);
-for (const k of Object.keys(process.env)) if (/^(META_|IG_TOKEN_)/.test(k)) delete process.env[k];
+for (const k of Object.keys(process.env)) if (/^(META_|IG_TOKEN_|FB_TOKEN_|TIKTOK_|TT_)/.test(k)) delete process.env[k];
 
 // El video de prueba no es un MP4 de verdad: se simula lo que diría ffprobe.
 vi.mock('../src/media.ts', async (original) => ({
@@ -24,6 +25,7 @@ const S = await import('../src/social.ts');
 const IG = await import('../src/instagram.ts');
 const C = await import('../src/calendar.ts');
 const Env = await import('../src/env.ts');
+const TK = await import('../src/tiktok.ts');
 
 const APP_ID = '1234567890123456';
 const APP_SECRET = 'secreto-de-la-app-0123456789abcdef';
@@ -32,7 +34,14 @@ const LONG = `EAAlargo${'y'.repeat(60)}`;
 const PAGE1 = `EAApaginaUno${'p'.repeat(50)}`;
 const PAGE2 = `EAApaginaDos${'q'.repeat(50)}`;
 const CODE = 'AQDcodigo-de-un-solo-uso-123456789';
-const SECRETS = [APP_SECRET, SHORT, LONG, PAGE1, PAGE2, CODE];
+const TT_KEY = 'clave-cliente-tiktok';
+const TT_SECRET = 'secreto-de-tiktok-0123456789abcdef';
+const TT_CODE = 'codigo-de-tiktok-de-un-solo-uso-987';
+const TT_OPEN = 'open-id-de-prueba-0001';
+const ACT = (n: number) => `act.acceso${n}${'a'.repeat(30)}`;
+const RFT = (n: number) => `rft.renueva${n}${'r'.repeat(30)}`;
+const TT_UPLOAD = 'https://open-upload.tiktokapis.com/video/?upload_id=1&upload_token=subida-secreta-123';
+const SECRETS = [APP_SECRET, SHORT, LONG, PAGE1, PAGE2, CODE, TT_SECRET, TT_CODE];
 const IG1 = '17841400000000001';
 const IG2 = '17841400000000002';
 const PERMALINK = 'https://www.instagram.com/reel/AbCdEf/';
@@ -46,6 +55,7 @@ const PAGES = [
 const sinSecretos = (x: unknown) => {
   const t = typeof x === 'string' ? x : JSON.stringify(x);
   for (const s of SECRETS) expect(t).not.toContain(s);
+  expect(t).not.toMatch(/act\.acceso|rft\.renueva/);
 };
 
 // --- Meta simulado ---
@@ -60,6 +70,8 @@ const fake = {
   insights: [] as { name: string; values: { value: number }[] }[],
   node: {} as Record<string, number>,
   media: [] as Record<string, string>[],
+  /** TikTok: cuántas veces se renovó, qué permisos se dieron, cómo va el envío y el challenge de PKCE. */
+  tt: { n: 1, scope: 'user.info.basic,video.upload', status: ['PROCESSING_UPLOAD', 'SEND_TO_USER_INBOX'], challenge: '' },
 };
 let calls: Call[] = [];
 const count = (re: RegExp) => calls.filter((c) => re.test(c.key)).length;
@@ -87,21 +99,52 @@ async function meta(c: Call): Promise<unknown> {
   return new Response(JSON.stringify({ error: { message: `Ruta no simulada: ${k}`, type: 'GraphMethodException', code: 100 } }), { status: 400 });
 }
 
+// --- TikTok simulado ---
+const ttOk = (data: unknown) => ({ data, error: { code: 'ok', message: '', log_id: 'L1' } });
+const ttFail = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
+async function tiktok(c: Call): Promise<unknown> {
+  for (const [re, fn] of fake.on) if (re.test(c.key)) { const r = await fn(c); if (r !== undefined) return r; }
+  const k = c.key;
+  const bearer = c.headers.Authorization ?? '';
+  if (k === 'POST tt:/v2/oauth/token/') {
+    if (c.form.get('client_key') !== TT_KEY || c.form.get('client_secret') !== TT_SECRET) return ttFail(401, { error: 'invalid_client', error_description: 'Client key or secret is incorrect.' });
+    if (c.form.get('grant_type') === 'authorization_code') {
+      const v = c.form.get('code_verifier') ?? '';
+      if (c.form.get('code') !== TT_CODE || createHash('sha256').update(v).digest('hex') !== fake.tt.challenge) return ttFail(400, { error: 'invalid_grant', error_description: 'Code verifier or code is invalid.' });
+      if (c.form.get('redirect_uri') !== `http://localhost:${port}/api/redes/tiktok/callback`) return ttFail(400, { error: 'invalid_request', error_description: 'Redirect_uri is not matched.' });
+      fake.tt.n = 1;
+    } else if (c.form.get('grant_type') === 'refresh_token') {
+      // La clave de renovación vieja deja de valer al renovar.
+      if (c.form.get('refresh_token') !== RFT(fake.tt.n)) return ttFail(400, { error: 'invalid_grant', error_description: `Refresh token is invalid: ${c.form.get('refresh_token')}` });
+      fake.tt.n++;
+    } else return ttFail(400, { error: 'unsupported_grant_type' });
+    return { access_token: ACT(fake.tt.n), expires_in: 7200, refresh_token: RFT(fake.tt.n), refresh_expires_in: 15_552_000, open_id: TT_OPEN, scope: fake.tt.scope, token_type: 'Bearer' };
+  }
+  if (bearer && bearer !== `Bearer ${ACT(fake.tt.n)}`) return ttFail(401, { error: { code: 'access_token_invalid', message: 'The access token is invalid or not found in the request.', log_id: 'L2' } });
+  if (k === 'GET tt:/v2/user/info/') return ttOk({ user: { open_id: TT_OPEN, display_name: 'Axioma Studio' } });
+  if (k === 'POST tt:/v2/post/publish/inbox/video/init/') return ttOk({ publish_id: 'v_inbox_file~v2.1', upload_url: TT_UPLOAD });
+  if (k === 'PUT tt-upload') return new Response(null, { status: 201 });
+  if (k === 'POST tt:/v2/post/publish/status/fetch/') return ttOk({ status: fake.tt.status.length > 1 ? fake.tt.status.shift() : fake.tt.status[0] });
+  if (k === 'POST tt:/v2/oauth/revoke/') return {};
+  return ttFail(404, { error: { code: 'not_found', message: `Ruta no simulada: ${k}` } });
+}
+
 const realFetch = globalThis.fetch;
 const base = `http://127.0.0.1:${port}`;
 vi.stubGlobal('fetch', async (input: unknown, init: RequestInit = {}) => {
   const url = String(input);
   if (url.startsWith(base)) return realFetch(url, init); // el studio de esta misma prueba
-  if (!/^https:\/\/(graph|rupload)\.facebook\.com\//.test(url)) throw new TypeError('fetch failed (en las pruebas no hay red)');
+  const isTT = /^https:\/\/([a-z0-9-]+\.)*tiktokapis\.com\//.test(url);
+  if (!isTT && !/^https:\/\/(graph|rupload)\.facebook\.com\//.test(url)) throw new TypeError('fetch failed (en las pruebas no hay red)');
   const u = new URL(url);
   const method = init.method ?? 'GET';
   const c: Call = {
     url, method, headers: { ...(init.headers as Record<string, string>) }, body: init.body,
-    key: `${method} ${u.hostname === 'rupload.facebook.com' ? 'rupload' : u.pathname.replace(/^\/v\d+\.\d+\//, '')}`,
+    key: isTT ? `${method} ${u.hostname === 'open.tiktokapis.com' ? `tt:${u.pathname}` : 'tt-upload'}` : `${method} ${u.hostname === 'rupload.facebook.com' ? 'rupload' : u.pathname.replace(/^\/v\d+\.\d+\//, '')}`,
     form: new URLSearchParams(typeof init.body === 'string' ? init.body : ''), query: u.searchParams,
   };
   calls.push(c);
-  const out = await meta(c);
+  const out = await (isTT ? tiktok(c) : meta(c));
   return out instanceof Response ? out : new Response(JSON.stringify(out), { status: 200, headers: { 'Content-Type': 'application/json' } });
 });
 
@@ -125,7 +168,7 @@ const publicar = (extra: Partial<Parameters<typeof S.publishReel>[1]> = {}) => S
 beforeEach(async () => {
   for (const f of ['cuentas.json', 'calendario.json', 'env-de-prueba']) rmSync(path.join(ws, f), { force: true });
   calls = [];
-  Object.assign(fake, { on: [], rejected: new Set(), status: ['IN_PROGRESS', 'FINISHED'], videoStatus: undefined, containers: 0, insights: [], node: {}, media: [] });
+  Object.assign(fake, { on: [], rejected: new Set(), status: ['IN_PROGRESS', 'FINISHED'], videoStatus: undefined, containers: 0, insights: [], node: {}, media: [], tt: { n: 1, scope: 'user.info.basic,video.upload', status: ['PROCESSING_UPLOAD', 'SEND_TO_USER_INBOX'], challenge: '' } });
   makeProject();
   await Env.setEnvValue('META_APP_ID', APP_ID);
   await Env.setEnvValue('META_APP_SECRET', APP_SECRET);
@@ -134,8 +177,12 @@ beforeEach(async () => {
 afterEach(() => {
   // Ni los permisos ni el secreto de la app viajan en la dirección: solo en cabeceras o en el cuerpo.
   for (const c of calls) sinSecretos(c.url);
-  // Y lo que queda en el workspace tampoco los lleva.
-  for (const f of ['cuentas.json', 'calendario.json']) if (existsSync(path.join(ws, f))) sinSecretos(readFileSync(path.join(ws, f), 'utf8'));
+  // Y lo que queda en el workspace tampoco los lleva (ni la dirección de subida de TikTok, que lleva su propia clave).
+  for (const f of ['cuentas.json', 'calendario.json']) if (existsSync(path.join(ws, f))) {
+    const t = readFileSync(path.join(ws, f), 'utf8');
+    sinSecretos(t);
+    expect(t).not.toContain('upload_token');
+  }
 });
 
 afterAll(() => {
@@ -736,9 +783,13 @@ describe('rutas del studio', () => {
     const r = await realFetch(`${base}/api/redes/token`, { method: 'POST', headers: { Origin: 'http://otra-web.test' }, body: JSON.stringify({ red: 'instagram', token: SHORT }) });
     expect(r.status).toBe(403);
     expect(calls).toHaveLength(0);
+    const yt = await post('/api/redes/conectar', { red: 'youtube' });
+    expect(yt.status).toBe(500);
+    expect((await yt.json()).error).toContain('solo se conectan Instagram');
+    // TikTok sí, pero sin los datos de su app no se puede.
     const tk = await post('/api/redes/conectar', { red: 'tiktok' });
     expect(tk.status).toBe(500);
-    expect((await tk.json()).error).toContain('solo se puede publicar en Instagram');
+    expect((await tk.json()).error).toContain('datos de tu app de TikTok');
   });
 });
 
@@ -764,5 +815,190 @@ describe('publicar en una página de Facebook', () => {
     expect(e.remote).toMatchObject({ state: 'publicado', id: 'V1' });
     // No se publica otra vez sin pedirlo.
     await expect(S.publishReel(pdir, { red: 'facebook', cuenta: `fb-${page}` })).rejects.toThrow('ya se publicó en Facebook');
+  });
+});
+
+describe('TikTok (borrador en la bandeja)', () => {
+  const ID = TK.ttKeyId(TT_OPEN);
+  const CUENTA = `tt-${ID.toLowerCase()}`;
+  /** Hace lo que haría el navegador: pide la dirección de TikTok y vuelve con el código y la marca. */
+  const conectarTikTok = async (extra: Record<string, string> = {}) => {
+    const url = new URL(await S.connectUrl('tiktok'));
+    fake.tt.challenge = url.searchParams.get('code_challenge')!;
+    const q = new URLSearchParams({ code: TT_CODE, state: url.searchParams.get('state')!, scopes: 'user.info.basic,video.upload', ...extra });
+    return { q, r: await S.finishConnect('tiktok', q) };
+  };
+  const enviar = (extra: Partial<Parameters<typeof S.publishReel>[1]> = {}) => S.publishReel(pdir, { red: 'tiktok', ...extra });
+
+  beforeEach(async () => {
+    await Env.setEnvValue('TIKTOK_CLIENT_KEY', TT_KEY);
+    await Env.setEnvValue('TIKTOK_CLIENT_SECRET', TT_SECRET);
+  });
+
+  it('PKCE en hexadecimal y dirección de permiso solo con lo necesario', async () => {
+    const { verifier, challenge } = TK.pkce();
+    expect(verifier).toMatch(/^[A-Za-z0-9_-]{43,128}$/);
+    expect(challenge).toBe(createHash('sha256').update(verifier).digest('hex'));
+    const url = new URL(await S.connectUrl('tiktok'));
+    expect(`${url.origin}${url.pathname}`).toBe('https://www.tiktok.com/v2/auth/authorize/');
+    expect(Object.fromEntries(url.searchParams)).toMatchObject({
+      client_key: TT_KEY, response_type: 'code', scope: 'user.info.basic,video.upload',
+      redirect_uri: `http://localhost:${port}/api/redes/tiktok/callback`, code_challenge_method: 'S256',
+    });
+    expect(url.searchParams.get('code_challenge')).toMatch(/^[0-9a-f]{64}$/);
+    expect(url.searchParams.get('state')!.length).toBeGreaterThan(20);
+    sinSecretos(url.toString());
+    expect(S.callbackUrl('tiktok')).toBe(`http://localhost:${port}/api/redes/tiktok/callback`);
+    await Env.removeEnvValue('TIKTOK_CLIENT_SECRET');
+    await expect(S.connectUrl('tiktok')).rejects.toThrow('datos de tu app de TikTok');
+  });
+
+  it('conecta: canjea el código con su verifier y guarda los permisos solo en el .env', async () => {
+    const { q, r } = await conectarTikTok();
+    expect(r).toEqual({ conectadas: ['Axioma Studio (TikTok)'], avisos: [] });
+    const token = calls.find((c) => c.key === 'POST tt:/v2/oauth/token/')!;
+    expect(token.form.get('grant_type')).toBe('authorization_code');
+    expect(token.form.get('code_verifier')).toMatch(/^[A-Za-z0-9_-]{43,}$/);
+    // Los permisos quedan en el .env; en cuentas.json solo los nombres de sus claves.
+    expect(envText()).toContain(`TT_TOKEN_${ID}=${ACT(1)}`);
+    expect(envText()).toContain(`TT_REFRESH_${ID}=${RFT(1)}`);
+    const [a] = (await S.readAccounts()).cuentas;
+    expect(a).toMatchObject({ id: CUENTA, red: 'tiktok', usuario: 'Axioma Studio', envKey: `TT_TOKEN_${ID}`, refreshKey: `TT_REFRESH_${ID}` });
+    expect(Date.parse(a.caduca!)).toBeGreaterThan(Date.now() + 170 * 86_400_000);
+    expect(JSON.stringify(a)).not.toContain(TT_OPEN);
+    const st = (await S.socialStatus()).tiktok;
+    expect(st).toMatchObject({ app: true, retorno: `http://localhost:${port}/api/redes/tiktok/callback`, cuentas: [{ id: CUENTA, usuario: 'Axioma Studio', estado: 'ok' }] });
+    sinSecretos(st);
+    // La marca vale una sola vez.
+    await expect(S.finishConnect('tiktok', q)).rejects.toThrow('ya no vale');
+    // Una marca de Instagram no sirve para TikTok.
+    await expect(S.finishConnect('tiktok', new URLSearchParams({ code: TT_CODE, state: S.newState('instagram') }))).rejects.toThrow('ya no vale');
+  });
+
+  it('sin el permiso de subir videos no conecta ni guarda nada; si se niega, lo dice', async () => {
+    fake.tt.scope = 'user.info.basic';
+    await expect(conectarTikTok()).rejects.toThrow('No se dio permiso para subir videos');
+    expect(envText()).not.toContain('TT_');
+    expect((await S.readAccounts()).cuentas).toEqual([]);
+    const url = new URL(await S.connectUrl('tiktok'));
+    await expect(S.finishConnect('tiktok', new URLSearchParams({ error: 'access_denied', state: url.searchParams.get('state')! }))).rejects.toThrow('No se dio permiso en TikTok');
+  });
+
+  it('envía el video como borrador: renueva el permiso, guarda el nuevo y lo anota como borrador', async () => {
+    await conectarTikTok();
+    calls = [];
+    const stages: string[] = [];
+    const r = await enviar({ texto: 'este texto no viaja' }).then((x) => x);
+    expect(r).toMatchObject({ estado: 'borrador', cuenta: 'Axioma Studio' });
+    sinSecretos(r);
+    expect(calls.map((c) => c.key)).toEqual(['POST tt:/v2/oauth/token/', 'POST tt:/v2/post/publish/inbox/video/init/', 'PUT tt-upload', 'POST tt:/v2/post/publish/status/fetch/', 'POST tt:/v2/post/publish/status/fetch/']);
+    const [refresh, init, put] = calls;
+    expect(refresh.form.get('grant_type')).toBe('refresh_token');
+    expect(refresh.form.get('refresh_token')).toBe(RFT(1));
+    // La clave de renovación nueva queda guardada (la vieja ya no vale) y se usa el permiso nuevo.
+    expect(envText()).toContain(`TT_REFRESH_${ID}=${RFT(2)}`);
+    expect(envText()).not.toContain(RFT(1));
+    expect(init.headers.Authorization).toBe(`Bearer ${ACT(2)}`);
+    expect(JSON.parse(String(init.body))).toEqual({ source_info: { source: 'FILE_UPLOAD', video_size: 5000, chunk_size: 5000, total_chunk_count: 1 } });
+    expect(String(init.body)).not.toContain('no viaja');
+    // El video va entero a la dirección de TikTok, sin el permiso.
+    expect(put.url).toBe(TT_UPLOAD);
+    expect(put.headers).toEqual({ 'Content-Type': 'video/mp4', 'Content-Range': 'bytes 0-4999/5000' });
+    expect((put.body as Uint8Array).byteLength).toBe(5000);
+    // En el calendario: borrador, todavía planificado (falta publicarlo en la app de TikTok).
+    const [e] = await entries();
+    expect(e).toMatchObject({ id: r.entrada, projectId: PID, network: 'tiktok', status: 'planificado' });
+    expect(e.remote).toMatchObject({ account: CUENTA, state: 'borrador', containerId: 'v_inbox_file~v2.1' });
+    expect(e.remote?.id).toBeUndefined();
+    expect((await S.readAccounts()).porCliente.personal?.tiktok).toBe(CUENTA);
+    // No se envía dos veces sin pedirlo; con «repetir» va en otra entrada.
+    await expect(enviar()).rejects.toThrow('ya se envió a TikTok');
+    fake.tt.status = ['SEND_TO_USER_INBOX'];
+    const r2 = await S.publishReel(pdir, { red: 'tiktok', repetir: true }, (m) => stages.push(m));
+    expect(r2.entrada).not.toBe(r.entrada);
+    expect(stages).toEqual(['Preparando el envío…', 'Enviando el video a TikTok…', 'Enviando el video a TikTok…', 'TikTok está recibiendo el video…']);
+    // Antes de enviar otra vez: cuántos borradores van en 24 h y que ya se envió.
+    const pre = await S.prePublish(pdir, 'tiktok');
+    expect(pre).toMatchObject({ red: 'tiktok', cuenta: CUENTA, cupo: { usadas: 2, total: 5 }, listo: true });
+    expect(pre.avisos.join(' ')).toContain('ya se envió a tu bandeja de TikTok');
+    sinSecretos(pre);
+  });
+
+  it('renovar a la vez no gasta dos veces la misma clave (candado)', async () => {
+    await conectarTikTok();
+    const [a] = (await S.readAccounts()).cuentas;
+    const [x, y] = await Promise.all([TK.ttFreshToken(a), TK.ttFreshToken(a)]);
+    expect(new Set([x.token, y.token])).toEqual(new Set([ACT(2), ACT(3)]));
+    expect(envText()).toContain(`TT_REFRESH_${ID}=${RFT(3)}`);
+    expect(existsSync(path.join(ws, `tiktok-${ID}.lock`))).toBe(false);
+  });
+
+  it('si TikTok ya no acepta la renovación, la cuenta pasa a «reconectar» y la entrada queda en error', async () => {
+    await conectarTikTok();
+    fake.tt.n = 7; // otra app o proceso la renovó: la guardada ya no vale
+    await expect(enviar()).rejects.toThrow('volver a conectar');
+    const [e] = await entries();
+    expect(e.remote).toMatchObject({ state: 'error' });
+    expect(e.remote?.error).toContain('volver a conectar');
+    sinSecretos(e);
+    expect((await S.socialStatus()).tiktok.cuentas[0].estado).toBe('reconectar');
+    const pre = await S.prePublish(pdir, 'tiktok');
+    expect(pre.listo).toBe(false);
+    expect(pre.problemas.join(' ')).toContain('volver a conectar');
+  });
+
+  it('errores de TikTok en español y sin permisos', () => {
+    const e1 = TK.ttError(403, { error: { code: 'spam_risk_too_many_pending_share', message: 'x' } });
+    expect(e1.message).toContain('5 borradores');
+    expect(S.failKind(e1)).toBe('otro');
+    expect(S.failKind(TK.ttError(401, { error: { code: 'access_token_invalid', message: 'x' } }))).toBe('reconectar');
+    expect(S.failKind(TK.ttError(429, { error: { code: 'rate_limit_exceeded', message: 'x' } }))).toBe('espera');
+    expect(S.failKind(TK.ttError(400, { error: 'invalid_grant', error_description: 'x' }))).toBe('reconectar');
+    const e2 = TK.ttError(400, { error: { code: 'invalid_param', message: `bad token ${ACT(4)} y refresh_token=${RFT(4)}` } }, [TT_SECRET]);
+    sinSecretos(e2.message);
+    expect(e2.message).toContain('TikTok respondió');
+    const t = S.redact(`refresh_token=${RFT(5)}&code_verifier=abcdefghijklmnop ${TT_UPLOAD} {"refresh_token":"${RFT(6)}"} Bearer ${ACT(5)}`);
+    sinSecretos(t);
+    expect(t).not.toContain('subida-secreta');
+    expect(t).not.toContain('abcdefghijklmnop');
+  });
+
+  it('trozos: hasta 64 MB entero; si es más grande, de 5 a 64 MB y el último hasta 128 MB', () => {
+    const MB = 1024 * 1024;
+    expect(TK.chunkPlan(5000)).toEqual({ chunk: 5000, count: 1 });
+    expect(TK.chunkPlan(64 * MB)).toEqual({ chunk: 64 * MB, count: 1 });
+    for (const size of [64 * MB + 1, 100 * MB, 1000 * MB + 123]) {
+      const { chunk, count } = TK.chunkPlan(size);
+      expect(count).toBe(Math.floor(size / chunk));
+      expect(chunk).toBeGreaterThanOrEqual(5 * MB);
+      expect(chunk).toBeLessThanOrEqual(64 * MB);
+      expect(size - chunk * (count - 1)).toBeLessThanOrEqual(128 * MB);
+    }
+  });
+
+  it('valida el video con lo que pide TikTok, sin mensajes de Instagram', () => {
+    expect(S.checkTikTok({ size: 5e6, duration: 30, fps: 30, width: 1080, height: 1920 })).toEqual([]);
+    const p = S.checkTikTok({ size: 5e9, duration: 700, fps: 120, width: 200, height: 300 });
+    expect(p).toHaveLength(4);
+    expect(p.join(' ')).not.toContain('Instagram');
+  });
+
+  it('al desconectar retira el permiso en TikTok y borra las dos claves del .env', async () => {
+    await conectarTikTok();
+    calls = [];
+    await S.disconnectAccount(CUENTA);
+    const revoke = calls.find((c) => c.key === 'POST tt:/v2/oauth/revoke/')!;
+    expect(revoke.form.get('token')).toBe(ACT(1));
+    expect(envText()).not.toContain('TT_');
+    expect(envText()).toContain(`TIKTOK_CLIENT_KEY=${TT_KEY}`);
+    expect((await S.socialStatus()).tiktok.cuentas).toEqual([]);
+    await expect(enviar()).rejects.toThrow('Conecta la cuenta');
+  });
+
+  it('desconecta aunque TikTok no responda', async () => {
+    await conectarTikTok();
+    fake.on.push([/^POST tt:\/v2\/oauth\/revoke\/$/, () => ttFail(500, { error: 'server_error' })]);
+    await S.disconnectAccount(CUENTA);
+    expect(envText()).not.toContain('TT_');
   });
 });

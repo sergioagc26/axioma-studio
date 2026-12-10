@@ -8,6 +8,7 @@ import { ensureEntry, listEntries, localNow, setRemote, updateEntry, type Remote
 import { envValue, removeEnvValue } from './env.ts';
 import { fbPublish, igAddPage, igAuthUrl, igConnectWithCode, igConnectWithToken, igMetrics, igPublish, igQuota, type IgConnected, type IgStage } from './instagram.ts';
 import { readKit } from './kit.ts';
+import { pkce, ttAuthUrl, ttConnectWithCode, ttRevoke, ttSendDraft, type TtConnected, type TtStage } from './tiktok.ts';
 import { probe } from './media.ts';
 import { listProjects } from './ops.ts';
 import { P, WORKSPACE, slugify } from './paths.ts';
@@ -16,11 +17,12 @@ import { readProject, readTranscript, writeJsonAtomic } from './store.ts';
 
 /**
  * Publicar en redes desde la app: cuentas conectadas, elegir y revisar el video, publicarlo y
- * traer sus cifras. Hoy solo Instagram (instagram.ts); TikTok llegará después.
+ * traer sus cifras. Instagram y páginas de Facebook (instagram.ts) y TikTok (tiktok.ts). En TikTok
+ * el video llega como BORRADOR a la bandeja de la cuenta y la persona lo publica desde la app de TikTok.
  * Los permisos (tokens) viven solo en el .env: aquí y en workspace/cuentas.json nunca hay ninguno,
  * y ninguna función de este módulo los devuelve. Publicar es público y no se deshace: nada se
  * publica solo, siempre lo pide una persona.
- * (social.ts e instagram.ts se importan entre sí; solo se usan dentro de funciones.)
+ * (social.ts, instagram.ts y tiktok.ts se importan entre sí; solo se usan dentro de funciones.)
  */
 export type Red = 'instagram' | 'facebook' | 'tiktok';
 /** Nombre de la red para los mensajes. */
@@ -36,6 +38,10 @@ export interface Account {
   aviso?: string;
   /** Con error, la cuenta hay que conectarla otra vez. */
   error?: string;
+  /** TikTok: NOMBRE de la clave del .env con el permiso de renovación (no el permiso). */
+  refreshKey?: string;
+  /** TikTok: cuándo caduca el permiso de renovación (a los 180 días de conectar). */
+  caduca?: string;
 }
 interface AccountsFile { cuentas: Account[]; porCliente: Record<string, Partial<Record<Red, string>>>; /** Cuándo caduca el permiso de Facebook (unos 60 días). */ userTokenExpiresAt?: string }
 
@@ -61,10 +67,12 @@ export function failKind(e: unknown): FailKind {
 /** Quita permisos y claves de un texto antes de mostrarlo o escribirlo en un registro. */
 export function redact(text: string): string {
   return text
-    .replace(/\b(access_token|client_secret|fb_exchange_token|input_token|code|token|clave)=[^&\s"'<>]+/gi, '$1=…')
-    .replace(/("(?:access_token|client_secret|token)"\s*:\s*")[^"]+/gi, '$1…')
-    .replace(/\b(Bearer|OAuth)\s+[\w.|~+/=-]{8,}/g, '$1 …')
-    .replace(/\bEAA[A-Za-z0-9]{20,}/g, '…');
+    .replace(/\b(access_token|refresh_token|client_secret|code_verifier|upload_token|fb_exchange_token|input_token|code|token|clave)=[^&\s"'<>]+/gi, '$1=…')
+    .replace(/("(?:access_token|refresh_token|client_secret|code_verifier|token)"\s*:\s*")[^"]+/gi, '$1…')
+    .replace(/\b(Bearer|OAuth)\s+[\w.|~+/=!*-]{8,}/g, '$1 …')
+    .replace(/\bEAA[A-Za-z0-9]{20,}/g, '…')
+    // Los permisos de TikTok empiezan por «act.» (acceso) y «rft.» (renovación).
+    .replace(/\b(act|rft)\.[A-Za-z0-9!*_.~-]{10,}/g, '…');
 }
 
 /** Espera entre consultas a la red (en las pruebas no se espera). */
@@ -76,9 +84,14 @@ function onlyInstagram(red: unknown): asserts red is 'instagram' {
   if (red !== 'instagram') throw new Error('Por ahora solo se puede publicar en Instagram y en páginas de Facebook, y las dos se conectan juntas desde «Instagram».');
 }
 
-/** Redes donde ya se puede publicar: Instagram y páginas de Facebook. */
-function canPublish(red: unknown): asserts red is 'instagram' | 'facebook' {
-  if (red !== 'instagram' && red !== 'facebook') throw new Error('Por ahora solo se puede publicar en Instagram y en páginas de Facebook.');
+/** Redes que se conectan con su botón en «Cuentas»: Instagram (con sus páginas de Facebook) y TikTok. */
+function canConnect(red: unknown): asserts red is 'instagram' | 'tiktok' {
+  if (red !== 'instagram' && red !== 'tiktok') throw new Error('Por ahora solo se conectan Instagram (con sus páginas de Facebook) y TikTok.');
+}
+
+/** Redes donde ya se puede publicar: Instagram, páginas de Facebook y TikTok (como borrador). */
+function canPublish(red: unknown): asserts red is Red {
+  if (red !== 'instagram' && red !== 'facebook' && red !== 'tiktok') throw new Error('Por ahora solo se puede publicar en Instagram, en páginas de Facebook y en TikTok.');
 }
 
 // --- Cuentas (workspace/cuentas.json, sin permisos) ---
@@ -129,10 +142,28 @@ export interface RedStatus {
   cuentas: { id: string; usuario: string; nombre?: string; estado: 'ok' | 'reconectar'; error?: string; aviso?: string }[];
 }
 
+/** TikTok en la pantalla «Cuentas»: si están los datos de la app, la dirección de retorno y las cuentas. */
+export interface TikTokStatus { app: boolean; retorno: string; aviso?: string; cuentas: RedStatus['cuentas'] }
+
 const publicAccount = (a: Account, hasToken = true): RedStatus['cuentas'][number] => ({ id: a.id, usuario: a.usuario, nombre: a.nombre, estado: a.error || !hasToken ? 'reconectar' : 'ok', error: a.error, aviso: a.aviso });
+const dayName = (iso: string) => new Date(iso).toLocaleDateString('es', { day: 'numeric', month: 'long' });
+
+/** Cuentas de TikTok: valen mientras tengan su permiso de renovación y no haya caducado. */
+async function tiktokStatus(f: AccountsFile): Promise<TikTokStatus> {
+  const tt = f.cuentas.filter((x) => x.red === 'tiktok');
+  const expired = (a: Account) => Boolean(a.caduca && Date.parse(a.caduca) <= Date.now());
+  const cuentas = await Promise.all(tt.map(async (a) => publicAccount(expired(a) ? { ...a, error: a.error ?? 'el permiso de TikTok caducó' } : a, Boolean(a.refreshKey && (await envValue(a.refreshKey))))));
+  const soon = tt.filter((a) => a.caduca && !expired(a) && Date.parse(a.caduca) - Date.now() < 7 * DAY).sort((a, b) => a.caduca!.localeCompare(b.caduca!))[0];
+  return {
+    app: Boolean((await envValue('TIKTOK_CLIENT_KEY')) && (await envValue('TIKTOK_CLIENT_SECRET'))),
+    retorno: callbackUrl('tiktok'),
+    aviso: soon ? `El permiso de TikTok de «${soon.usuario}» caduca el ${dayName(soon.caduca!)}. Conecta otra vez antes de ese día.` : undefined,
+    cuentas,
+  };
+}
 
 /** Qué hay conectado, para la pantalla «Cuentas». Solo nombres y estados: ningún permiso. */
-export async function socialStatus(): Promise<{ instagram: RedStatus; facebook: { cuentas: RedStatus['cuentas'] } }> {
+export async function socialStatus(): Promise<{ instagram: RedStatus; facebook: { cuentas: RedStatus['cuentas'] }; tiktok: TikTokStatus }> {
   const f = await readAccounts();
   const user = Boolean(await envValue('META_USER_TOKEN'));
   const cuentas: RedStatus['cuentas'] = [];
@@ -151,38 +182,52 @@ export async function socialStatus(): Promise<{ instagram: RedStatus; facebook: 
       cuentas,
     },
     facebook: { cuentas: await Promise.all(f.cuentas.filter((x) => x.red === 'facebook').map(async (a) => publicAccount(a, user || Boolean(await envValue(a.envKey))))) },
+    tiktok: await tiktokStatus(f),
   };
 }
 
 // --- Conectar ---
-/** Dirección a la que vuelve Facebook tras dar permiso. Es «localhost» a propósito: Meta lo admite en modo Desarrollo. */
+/**
+ * Dirección a la que vuelve Facebook o TikTok tras dar permiso. Es «localhost» a propósito: Meta lo
+ * admite en modo Desarrollo y TikTok, para apps de escritorio, solo admite localhost con puerto.
+ */
 export function callbackUrl(red: Red): string {
-  onlyInstagram(red);
-  return `http://localhost:${PORT}/api/redes/instagram/callback`;
+  canConnect(red);
+  return `http://localhost:${PORT}/api/redes/${red}/callback`;
 }
 
 // Cada intento de conexión lleva una marca al azar que vale 10 minutos y una sola vez.
 const STATE_MS = 10 * 60_000;
-const states = new Map<string, { red: Red; at: number }>();
+// En TikTok la marca guarda también el «verifier» de PKCE, que no sale de este proceso.
+const states = new Map<string, { red: Red; at: number; verifier?: string }>();
 
-export function newState(red: Red): string {
+export function newState(red: Red, verifier?: string): string {
   const now = Date.now();
   for (const [k, v] of states) if (now - v.at > STATE_MS || states.size >= 20) states.delete(k);
   const state = randomBytes(24).toString('base64url');
-  states.set(state, { red, at: now });
+  states.set(state, { red, at: now, verifier });
   return state;
+}
+
+/** Comprueba la marca y la gasta: la marca entera, o null si no vale (desconocida, usada o vieja). */
+function spendState(state: string | null) {
+  const hit = state ? states.get(state) : undefined;
+  if (state) states.delete(state);
+  return hit && Date.now() - hit.at <= STATE_MS ? hit : null;
 }
 
 /** Comprueba la marca y la gasta. Devuelve la red, o null si no vale (desconocida, usada o vieja). */
 export function takeState(state: string | null): Red | null {
-  const hit = state ? states.get(state) : undefined;
-  if (state) states.delete(state);
-  return hit && Date.now() - hit.at <= STATE_MS ? hit.red : null;
+  return spendState(state)?.red ?? null;
 }
 
-/** Dirección de Facebook donde el usuario da permiso. */
+/** Dirección de Facebook o de TikTok donde el usuario da permiso. */
 export async function connectUrl(red: Red): Promise<string> {
-  onlyInstagram(red);
+  canConnect(red);
+  if (red === 'tiktok') {
+    const { verifier, challenge } = pkce();
+    return ttAuthUrl(newState(red, verifier), challenge, callbackUrl(red));
+  }
   return igAuthUrl(newState(red), callbackUrl(red));
 }
 
@@ -216,12 +261,24 @@ async function keepAccounts(found: IgConnected): Promise<Connected> {
   };
 }
 
-/** Termina la conexión cuando Facebook vuelve con el código. La marca `state` se comprueba antes que nada. */
+/** Guarda en cuentas.json la cuenta de TikTok (sus permisos ya quedaron en el .env). */
+async function keepTikTok(c: TtConnected): Promise<Connected> {
+  const id = `tt-${c.keyId.toLowerCase()}`;
+  await editAccounts((f) => {
+    f.cuentas = [...f.cuentas.filter((x) => x.id !== id), { id, red: 'tiktok', usuario: c.nombre, envKey: c.envKey, refreshKey: c.refreshKey, caduca: c.caduca, connectedAt: new Date().toISOString() }];
+  });
+  return { conectadas: [`${c.nombre} (TikTok)`], avisos: [] };
+}
+
+/** Termina la conexión cuando Facebook o TikTok vuelve con el código. La marca `state` se comprueba antes que nada. */
 export async function finishConnect(red: Red, query: URLSearchParams): Promise<Connected> {
-  onlyInstagram(red);
-  if (takeState(query.get('state')) !== red) throw new Error('Este enlace de conexión ya no vale. Vuelve a pulsar Conectar.');
+  canConnect(red);
+  const st = spendState(query.get('state'));
+  if (st?.red !== red) throw new Error('Este enlace de conexión ya no vale. Vuelve a pulsar Conectar.');
+  const site = red === 'tiktok' ? 'TikTok' : 'Facebook';
   const code = query.get('code');
-  if (!code) throw new Error(query.get('error') ? 'No se dio permiso en Facebook. Vuelve a pulsar Conectar y acepta los permisos.' : 'Facebook no devolvió el código de conexión. Vuelve a pulsar Conectar.');
+  if (!code) throw new Error(query.get('error') ? `No se dio permiso en ${site}. Vuelve a pulsar Conectar y acepta los permisos.` : `${site} no devolvió el código de conexión. Vuelve a pulsar Conectar.`);
+  if (red === 'tiktok') return keepTikTok(await ttConnectWithCode(code, st.verifier ?? '', callbackUrl(red)));
   return keepAccounts(await igConnectWithCode(code, callbackUrl(red)));
 }
 
@@ -244,6 +301,11 @@ export async function disconnectAccount(id: string): Promise<void> {
   const f = await readAccounts();
   const a = f.cuentas.find((x) => x.id === id);
   if (!a) throw new Error('Esa cuenta ya no está conectada.');
+  // En TikTok se retira también el permiso en la propia TikTok (si no se puede, se borra igual de aquí).
+  if (a.red === 'tiktok') {
+    await ttRevoke(a);
+    if (a.refreshKey) await removeEnvValue(a.refreshKey);
+  }
   await removeEnvValue(a.envKey);
   // Sin más cuentas de Instagram ni páginas de Facebook, tampoco se guarda el permiso de Facebook.
   const last = !f.cuentas.some((x) => x.id !== id && (x.red === 'instagram' || x.red === 'facebook'));
@@ -320,6 +382,19 @@ export function checkVideo(v: Pick<VideoInfo, 'size' | 'duration' | 'fps' | 'wid
 }
 
 /**
+ * Lo que TikTok pide al video: hasta 10 minutos y 4 GB, de 23 a 60 imágenes por segundo y de 360 a
+ * 4096 px de lado. Devuelve los problemas (vacío = vale).
+ */
+export function checkTikTok(v: Pick<VideoInfo, 'size' | 'duration' | 'fps' | 'width' | 'height'>): string[] {
+  const out: string[] = [];
+  if (v.duration > 10 * 60) out.push('El video dura más de 10 minutos: TikTok no lo acepta.');
+  if (v.size > 4 * 1024 ** 3) out.push('El video pesa más de 4 GB, el máximo de TikTok.');
+  if (v.fps < 23 || v.fps > 60) out.push(`El video va a ${Math.round(v.fps)} imágenes por segundo y TikTok pide entre 23 y 60.`);
+  if (Math.min(v.width, v.height) < 360 || Math.max(v.width, v.height) > 4096) out.push('TikTok pide un video de entre 360 y 4096 px de lado.');
+  return out;
+}
+
+/**
  * Ajusta el texto a los límites de Instagram: 2200 caracteres, 30 hashtags y 20 menciones.
  * Corta en un espacio para no dejar una palabra ni un hashtag a medias.
  */
@@ -347,6 +422,10 @@ async function defaultCaption(dir: string, project: Project): Promise<string> {
 }
 
 const isDone = (r?: Remote) => Boolean(r?.id || r?.state === 'publicado');
+/** Ya salió de la app: publicado, o enviado como borrador a la bandeja de TikTok. */
+const isSent = (r?: Remote) => isDone(r) || r?.state === 'borrador';
+/** Borradores de TikTok que admite una cuenta sin publicar en 24 h. */
+const TT_PENDING = 5;
 
 /** Lo que se enseña antes de publicar: el video, la cuenta, el texto y si hay algo que lo impida. */
 export async function prePublish(dir: string, red: Red, accountId?: string) {
@@ -354,13 +433,26 @@ export async function prePublish(dir: string, red: Red, accountId?: string) {
   const project = await readProject(dir);
   const problemas: string[] = [], avisos: string[] = [];
   let video: VideoInfo | null = null;
-  try { video = await latestVertical(dir, project); problemas.push(...checkVideo(video)); } catch (e) { problemas.push(msg(e)); }
+  try {
+    video = await latestVertical(dir, project);
+    problemas.push(...(red === 'tiktok' ? checkTikTok(video) : checkVideo(video)));
+    if (red === 'tiktok' && video.duration > 180) avisos.push('El video dura más de 3 minutos: si tu cuenta de TikTok solo admite videos de 3 minutos, no lo podrás publicar.');
+  } catch (e) { problemas.push(msg(e)); }
   let cuenta: Account | null = null;
   try { cuenta = await accountFor(project.client, red, accountId); } catch (e) { problemas.push(msg(e)); }
-  const caption = fitCaption(await defaultCaption(dir, project));
+  // En TikTok el texto no viaja con el video: es una sugerencia para pegarla en la app de TikTok.
+  const caption = red === 'tiktok' ? { texto: (await defaultCaption(dir, project)).trim(), avisos: [] } : fitCaption(await defaultCaption(dir, project));
   avisos.push(...caption.avisos);
   let cupo: { usadas: number; total?: number } | undefined;
-  if (cuenta) {
+  if (cuenta && red === 'tiktok') {
+    if (cuenta.caduca && Date.parse(cuenta.caduca) <= Date.now()) problemas.push('El permiso de TikTok de esta cuenta caducó. Abre «Cuentas» y conéctala otra vez.');
+    else if (cuenta.error) problemas.push(cuenta.error);
+    else if (!(cuenta.refreshKey && (await envValue(cuenta.refreshKey)))) problemas.push('Esta cuenta de TikTok no tiene su permiso guardado. Abre «Cuentas» y conéctala otra vez.');
+    // TikTok no dice cuántos borradores hay sin publicar: se cuentan los que la app envió en 24 h.
+    const usadas = (await listEntries()).filter((e) => e.network === 'tiktok' && e.remote?.account === cuenta!.id && e.remote.state === 'borrador' && Date.now() - Date.parse(e.remote.sentAt) < DAY).length;
+    cupo = { usadas, total: TT_PENDING };
+    if (usadas >= TT_PENDING) avisos.push(`En las últimas 24 horas ya enviaste ${usadas} borradores a esta cuenta. TikTok admite ${TT_PENDING} sin publicar: si no publicaste los anteriores, rechazará este.`);
+  } else if (cuenta) {
     if (cuenta.aviso) avisos.push(cuenta.aviso);
     const kind = cuenta.tokenKind;
     try {
@@ -372,8 +464,8 @@ export async function prePublish(dir: string, red: Red, accountId?: string) {
       if (failKind(e) === 'reconectar') { await settle(cuenta, kind, msg(e)); problemas.push(msg(e)); }
     }
   }
-  const done = (await listEntries()).filter((e) => e.projectId === project.id && e.network === red && isDone(e.remote)).pop();
-  if (done) avisos.push(`Este video ya se publicó en ${RED_NAME[red]} desde la app. Si sigues, saldrá otra vez.`);
+  const done = (await listEntries()).filter((e) => e.projectId === project.id && e.network === red && isSent(e.remote)).pop();
+  if (done) avisos.push(red === 'tiktok' && !isDone(done.remote) ? 'Este video ya se envió a tu bandeja de TikTok desde la app. Si sigues, llegará otro borrador.' : `Este video ya se publicó en ${RED_NAME[red]} desde la app. Si sigues, saldrá otra vez.`);
   return {
     red, archivo: video ? path.basename(video.file) : null, peso: video?.size ?? 0, duracion: video?.duration ?? 0, texto: caption.texto,
     cuenta: cuenta?.id ?? null, cuentas: (await readAccounts()).cuentas.filter((a) => a.red === red).map((a) => publicAccount(a)),
@@ -383,7 +475,8 @@ export async function prePublish(dir: string, red: Red, accountId?: string) {
 
 // --- Publicar ---
 export interface PublishOpts { red: Red; cuenta?: string; texto?: string; entrada?: string; /** Publicarlo aunque ya se haya publicado antes. */ repetir?: boolean; /** Portada: milisegundo del video. */ portadaMs?: number }
-export type PublishResult = { url?: string; entrada: string; estado: 'publicado'; cuenta: string; aviso?: string };
+/** `borrador`: en TikTok, el video quedó en la bandeja de la cuenta y falta publicarlo desde la app de TikTok. */
+export type PublishResult = { url?: string; entrada: string; estado: 'publicado' | 'borrador'; cuenta: string; aviso?: string };
 
 const STAGES: Record<IgStage, string> = {
   preparando: 'Preparando la subida…', subiendo: 'Subiendo el video a Instagram…',
@@ -402,8 +495,8 @@ const alive = (pid: unknown) => {
   try { process.kill(pid as number, 0); return true; } catch (e) { return (e as NodeJS.ErrnoException).code === 'EPERM'; }
 };
 
-/** Crea el candado en disco. false si otro (este proceso u otro) ya está publicando lo mismo. */
-async function takeLock(file: string): Promise<boolean> {
+/** Crea el candado en disco. false si otro (este proceso u otro) ya lo tiene (publicando lo mismo, o renovando el permiso de TikTok). */
+export async function takeLock(file: string): Promise<boolean> {
   await mkdir(WORKSPACE, { recursive: true });
   for (let i = 0; i < 2; i++) {
     try { await writeFile(file, JSON.stringify({ pid: process.pid, at: Date.now() }), { flag: 'wx' }); return true; } catch (e) {
@@ -431,6 +524,7 @@ export async function publishReel(dir: string, o: PublishOpts, onProgress?: (mes
   const lock = lockFile(`${project.id}|${o.red}|${account.id}`);
   if (!(await takeLock(lock))) throw new Error('Ya se está publicando este video.');
   try {
+    if (o.red === 'tiktok') return await sendTikTok(project, account, dir, o, onProgress);
     const video = await latestVertical(dir, project);
     const problems = checkVideo(video);
     if (problems.length) throw new Error(problems[0]);
@@ -480,6 +574,51 @@ export async function publishReel(dir: string, o: PublishOpts, onProgress?: (mes
     }
   } finally {
     await rm(lock, { force: true }).catch(() => {});
+  }
+}
+
+const TT_STAGES: Record<TtStage, string> = { preparando: 'Preparando el envío…', subiendo: 'Enviando el video a TikTok…', procesando: 'TikTok está recibiendo el video…' };
+
+/**
+ * TikTok: envía el último video vertical como borrador a la bandeja de la cuenta y lo anota en el
+ * calendario como «borrador» (sigue «planificado»: falta que la persona lo publique en la app de
+ * TikTok). El texto no viaja: TikTok no lo admite en los borradores.
+ */
+async function sendTikTok(project: Project, account: Account, dir: string, o: PublishOpts, onProgress?: (message: string, progress: number) => void): Promise<PublishResult> {
+  const video = await latestVertical(dir, project);
+  const problems = checkTikTok(video);
+  if (problems.length) throw new Error(problems[0]);
+  const mine = (await listEntries()).filter((e) => e.projectId === project.id && e.network === 'tiktok');
+  if (!o.repetir && mine.some((e) => isSent(e.remote))) throw new Error('Este video ya se envió a TikTok. Para enviarlo otra vez, confírmalo.');
+  // Una entrada que ya tiene su borrador no se pisa: el nuevo envío va en otra.
+  const wanted = mine.find((e) => e.id === o.entrada);
+  const entry = await ensureEntry(project.id, 'tiktok', wanted && isSent(wanted.remote) ? undefined : o.entrada);
+  await setRemote(entry.id, { account: account.id, state: 'subiendo', sentAt: new Date().toISOString(), duration: video.duration, error: undefined, id: undefined, url: undefined, containerId: undefined, containerAt: undefined, firma: undefined, tries: undefined });
+  const kind = account.tokenKind;
+  try {
+    const r = await ttSendDraft(account, {
+      file: video.file, size: video.size,
+      onPublishId: async (id) => { await setRemote(entry.id, { containerId: id, containerAt: new Date().toISOString() }); },
+      onStage: async (st, progress) => {
+        onProgress?.(TT_STAGES[st], progress);
+        if (st === 'procesando') await setRemote(entry.id, { state: 'procesando' });
+      },
+    });
+    if (r.estado === 'publicado') {
+      await setRemote(entry.id, { state: 'publicado', error: undefined });
+      await updateEntry(entry.id, { status: 'publicado', ...localNow() });
+    } else await setRemote(entry.id, { state: 'borrador', error: undefined });
+    await settle(account, kind);
+    await editAccounts((f) => {
+      (f.porCliente[slugify(project.client ?? 'personal')] ??= {}).tiktok = account.id;
+      const x = f.cuentas.find((c) => c.id === account.id);
+      if (x && r.caduca) x.caduca = r.caduca;
+    });
+    return { entrada: entry.id, estado: r.estado, cuenta: account.usuario, aviso: r.aviso };
+  } catch (e) {
+    await setRemote(entry.id, { state: 'error', error: msg(e) }).catch(() => {});
+    await settle(account, kind, failKind(e) === 'reconectar' ? msg(e) : account.error).catch(() => {});
+    throw e;
   }
 }
 

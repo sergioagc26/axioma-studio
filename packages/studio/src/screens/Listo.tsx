@@ -54,10 +54,12 @@ export const Listo: React.FC<{ ctx: Ctx }> = ({ ctx }) => {
   useEffect(() => { api(`/api/resumen-edicion?id=${encodeURIComponent(project.id)}`).then(setResumen).catch(() => setResumen(null)); }, [project.id, project.briefAppliedAt]);
   const warn = (l: string) => /^(no pude|sin música|no entend|tu nota|no se pudo|falta)/i.test(l.trim());
   const [text, setText] = useState('');
-  // Publicar en Instagram: sin cuenta conectada se abre primero el panel de cuentas.
-  const [publicar, setPublicar] = useState(false);
+  // Publicar en Instagram o enviar a TikTok: sin cuenta conectada se abre primero el panel de cuentas.
+  const [publicar, setPublicar] = useState<false | 'instagram' | 'tiktok'>(false);
   const [cuentasOpen, setCuentasOpen] = useState(false);
-  const sinCuenta = useCuentas()?.instagram.cuentas.length === 0;
+  const redes = useCuentas();
+  const sinCuenta = redes?.instagram.cuentas.length === 0;
+  const sinTikTok = Boolean(redes) && !redes?.tiktok?.cuentas.length;
   // Sin brief aplicado se avisa que aún no está editado (con la opción de verlo igual).
   const [verIgual, setVerIgual] = useState(false);
   // Si la vista previa se traba, se vuelve a montar el reproductor (el video no se pierde).
@@ -154,7 +156,7 @@ export const Listo: React.FC<{ ctx: Ctx }> = ({ ctx }) => {
 
   return (
     <div className="cols" style={{ justifyContent: 'center', alignItems: 'flex-start' }}>
-      {publicar && <PublicarBox projectId={project.id} red="instagram" onClose={() => setPublicar(false)} onCuentas={() => setCuentasOpen(true)} toast={ctx.toast} />}
+      {publicar && <PublicarBox projectId={project.id} red={publicar} onClose={() => setPublicar(false)} onCuentas={() => setCuentasOpen(true)} toast={ctx.toast} />}
       {cuentasOpen && <CuentasPanel onClose={() => setCuentasOpen(false)} toast={ctx.toast} />}
       <div className="listo-player" style={{ position: 'relative' }}>
         <Player
@@ -271,7 +273,9 @@ export const Listo: React.FC<{ ctx: Ctx }> = ({ ctx }) => {
             <div className="row">
               <span className="small muted"><Icon name="publish" style={{ marginRight: 6 }} />Publicar</span>
               <button className="btn rect" title={sinCuenta ? 'Conecta primero tu cuenta de Instagram' : 'Revisas la cuenta y el texto antes de publicar'}
-                onClick={() => (sinCuenta ? setCuentasOpen(true) : setPublicar(true))}><Icon name="instagram" />Instagram</button>
+                onClick={() => (sinCuenta ? setCuentasOpen(true) : setPublicar('instagram'))}><Icon name="instagram" />Instagram</button>
+              <button className="btn rect" title={sinTikTok ? 'Conecta primero tu cuenta de TikTok' : 'Llega como borrador a tu bandeja de TikTok y lo publicas desde la app'}
+                onClick={() => (sinTikTok ? setCuentasOpen(true) : setPublicar('tiktok'))}><Icon name="tiktok" />TikTok</button>
               {calendarLink}
             </div>
           </div>

@@ -824,34 +824,37 @@ export function createServer() {
     cliente: z.string().optional().describe('Cliente (carpeta). Por defecto "personal".'),
   }, async ({ cliente }) => E.formatInsights(await E.learnFromResults(cliente, true)));
 
-  tool('revisar_publicacion', 'Antes de publicar: dice qué video se subiría, en qué cuenta, con qué texto, el cupo del día y si algo lo impide. No publica nada. Úsala para enseñarle todo al usuario y pedirle que confirme.', {
-    proyecto, red: z.enum(['instagram', 'facebook']).default('instagram'),
-    cuenta: z.string().optional().describe('Id de la cuenta (ig-… o fb-… para una página de Facebook), si hay varias conectadas.'),
+  tool('revisar_publicacion', 'Antes de publicar: dice qué video se subiría, en qué cuenta, con qué texto, el cupo del día y si algo lo impide. No publica nada. Úsala para enseñarle todo al usuario y pedirle que confirme. En TikTok el video llega como borrador a la bandeja de la cuenta y el texto es para que la persona lo pegue en la app de TikTok.', {
+    proyecto, red: z.enum(['instagram', 'facebook', 'tiktok']).default('instagram'),
+    cuenta: z.string().optional().describe('Id de la cuenta (ig-…, fb-… para una página de Facebook o tt-… para TikTok), si hay varias conectadas.'),
   }, async (a) => {
     const r = await E.prePublish(await resolveProject(a.proyecto), a.red, a.cuenta);
     const acc = r.cuentas.find((c) => c.id === r.cuenta);
+    const at = (u: string) => (a.red === 'instagram' ? `@${u}` : u);
+    const tt = a.red === 'tiktok';
     return [
       `Video: ${r.archivo ?? '(ninguno)'}${r.archivo ? ` · ${(r.peso / 1e6).toFixed(1)} MB · ${Math.round(r.duracion)} s` : ''}`,
-      `Cuenta: ${acc ? `@${acc.usuario}` : `(elige una: ${r.cuentas.map((c) => `${c.id} = @${c.usuario}`).join(', ') || 'ninguna conectada'})`}`,
-      ...(r.cupo?.total ? [`Hoy: ${r.cupo.usadas} de ${r.cupo.total} publicaciones.`] : []),
-      `Texto:\n${r.texto}`,
+      `Cuenta: ${acc ? at(acc.usuario) : `(elige una: ${r.cuentas.map((c) => `${c.id} = ${at(c.usuario)}`).join(', ') || 'ninguna conectada'})`}`,
+      ...(r.cupo?.total ? [tt ? `Últimas 24 h: ${r.cupo.usadas} de ${r.cupo.total} borradores enviados a esta cuenta.` : `Hoy: ${r.cupo.usadas} de ${r.cupo.total} publicaciones.`] : []),
+      tt ? `Texto para pegar en TikTok (no viaja con el borrador):\n${r.texto}` : `Texto:\n${r.texto}`,
       ...r.avisos.map((x) => `Aviso: ${x}`),
-      ...r.problemas.map((x) => `No se puede publicar: ${x}`),
-      r.listo ? 'Listo para publicar si el usuario lo confirma.' : 'Todavía no se puede publicar.',
+      ...r.problemas.map((x) => `No se puede ${tt ? 'enviar' : 'publicar'}: ${x}`),
+      r.listo ? (tt ? 'Listo para enviar como borrador a TikTok si el usuario lo confirma.' : 'Listo para publicar si el usuario lo confirma.') : `Todavía no se puede ${tt ? 'enviar' : 'publicar'}.`,
     ].join('\n');
   });
 
-  tool('publicar_en_redes','Publica el último video vertical exportado del reel como Reel de Instagram o de una página de Facebook, en la cuenta conectada. ES PÚBLICO Y NO SE PUEDE DESHACER desde la app: úsala solo cuando el usuario pida explícitamente publicar ese reel en esa red, nunca por iniciativa propia ni como parte de «termina el video». Antes usa revisar_publicacion y dile en qué cuenta saldrá y con qué texto.', {
-    proyecto, red: z.enum(['instagram', 'facebook']).default('instagram'),
-    confirmado: z.boolean().describe('true solo si el usuario pidió explícitamente publicar este reel ahora.'),
-    cuenta: z.string().optional().describe('Id de la cuenta (ig-… o fb-…), si hay varias conectadas.'),
-    texto: z.string().optional().describe('Texto de la publicación. Por defecto, el texto para publicar del reel.'),
-    repetir: z.boolean().optional().describe('Publicarlo aunque ya se haya publicado antes desde la app.'),
+  tool('publicar_en_redes','Publica el último video vertical exportado del reel como Reel de Instagram o de una página de Facebook, en la cuenta conectada. ES PÚBLICO Y NO SE PUEDE DESHACER desde la app: úsala solo cuando el usuario pida explícitamente publicar ese reel en esa red, nunca por iniciativa propia ni como parte de «termina el video». Antes usa revisar_publicacion y dile en qué cuenta saldrá y con qué texto. Con red «tiktok» no publica: envía el video como BORRADOR a la bandeja de TikTok de la cuenta (también pide la confirmación explícita del usuario); luego la persona abre la app de TikTok, pega el texto y publica.', {
+    proyecto, red: z.enum(['instagram', 'facebook', 'tiktok']).default('instagram'),
+    confirmado: z.boolean().describe('true solo si el usuario pidió explícitamente publicar (o, en TikTok, enviar el borrador de) este reel ahora.'),
+    cuenta: z.string().optional().describe('Id de la cuenta (ig-…, fb-… o tt-…), si hay varias conectadas.'),
+    texto: z.string().optional().describe('Texto de la publicación. Por defecto, el texto para publicar del reel. En TikTok no se usa: dale el texto al usuario para que lo pegue en la app.'),
+    repetir: z.boolean().optional().describe('Publicarlo (o enviarlo a TikTok) aunque ya se haya hecho antes desde la app.'),
   }, async (a) => {
-    if (!a.confirmado) return 'No se publicó nada: publicar es público y no se deshace, y hace falta que el usuario lo pida explícitamente.';
+    if (!a.confirmado) return a.red === 'tiktok' ? 'No se envió nada: hace falta que el usuario pida explícitamente enviar este reel a TikTok.' : 'No se publicó nada: publicar es público y no se deshace, y hace falta que el usuario lo pida explícitamente.';
     const dir = await resolveProject(a.proyecto);
     const r = await E.publishReel(dir, { red: a.red, cuenta: a.cuenta, texto: a.texto, repetir: a.repetir }, (m) => log(m));
-    return [`Publicado en ${a.red === 'facebook' ? `la página de Facebook «${r.cuenta}»` : `Instagram (@${r.cuenta})`}${r.url ? `: ${r.url}` : '.'}`, ...(r.aviso ? [r.aviso] : [])].join('\n');
+    if (r.estado === 'borrador') return [`Enviado como borrador a la bandeja de TikTok de «${r.cuenta}». Falta publicarlo: abre la app de TikTok, toca la notificación del borrador, pega el texto y publica.`, ...(r.aviso ? [r.aviso] : [])].join('\n');
+    return [`Publicado en ${a.red === 'facebook' ? `la página de Facebook «${r.cuenta}»` : a.red === 'tiktok' ? `TikTok («${r.cuenta}»)` : `Instagram (@${r.cuenta})`}${r.url ? `: ${r.url}` : '.'}`, ...(r.aviso ? [r.aviso] : [])].join('\n');
   });
 
   tool('traer_resultados', 'Trae de Instagram las cifras reales (vistas, me gusta, comentarios, compartidos y guardados) de lo publicado desde la app y actualiza lo que le funciona al cliente. No inventa cifras: lo que Instagram aún no da queda pendiente. Úsala solo cuando el usuario pida ver o actualizar sus resultados.', {
