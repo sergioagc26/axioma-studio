@@ -746,6 +746,45 @@ describe('rutas del studio', () => {
     for (const t of seen) sinSecretos(t);
   }, 30_000);
 
+  it('TikTok por HTTP: conectar, revisar y enviar como borrador sin que ninguna respuesta lleve un permiso', async () => {
+    const seen: string[] = [];
+    const text = async (r: Response) => { const t = await r.clone().text(); seen.push(t); return t; };
+    // Datos de la app de TikTok, como los guarda «Cuentas».
+    for (const [banco, clave] of [['tiktok_client_key', TT_KEY], ['tiktok_client_secret', TT_SECRET]]) expect((await post('/api/claves', { banco, clave })).status).toBe(200);
+    expect(JSON.parse(await text(await get('/api/redes'))).tiktok).toMatchObject({ app: true, retorno: `http://localhost:${port}/api/redes/tiktok/callback`, cuentas: [] });
+
+    // Botón «Conectar con TikTok» y vuelta desde TikTok con la marca de un solo uso.
+    const { url } = JSON.parse(await text(await post('/api/redes/conectar', { red: 'tiktok' })));
+    expect(url.startsWith('https://www.tiktok.com/')).toBe(true);
+    fake.tt.challenge = new URL(url).searchParams.get('code_challenge')!;
+    const state = new URL(url).searchParams.get('state')!;
+    expect((await get(`/api/redes/tiktok/callback?code=${TT_CODE}&state=otra`)).status).toBe(400);
+    const ok = await get(`/api/redes/tiktok/callback?code=${TT_CODE}&state=${state}`);
+    expect(ok.status).toBe(200);
+    expect(await text(ok)).toContain('Cuenta conectada');
+    const redes = JSON.parse(await text(await get('/api/redes')));
+    expect(redes.tiktok.cuentas).toMatchObject([{ usuario: 'Axioma Studio', estado: 'ok' }]);
+    const id = redes.tiktok.cuentas[0].id;
+
+    // Revisar y enviar: sin confirmación no sale nada; el texto no hace falta.
+    const pre = JSON.parse(await text(await get(`/api/redes/previo?id=${PID}&red=tiktok&cuenta=${id}`)));
+    expect(pre).toMatchObject({ red: 'tiktok', cuenta: id, archivo: VIDEO, listo: true, cupo: { usadas: 0, total: 5 } });
+    const body = { red: 'tiktok', cuenta: id };
+    expect((await post(`/api/redes/publicar?id=${PID}`, body)).status).toBe(400);
+    expect(calls.some((c) => c.key.includes('inbox'))).toBe(false);
+    const pub = await job(await post(`/api/redes/publicar?id=${PID}`, { ...body, confirmado: true }));
+    seen.push(JSON.stringify(pub));
+    expect(pub).toMatchObject({ kind: 'publicar', status: 'done', result: { estado: 'borrador', cuenta: 'Axioma Studio' } });
+    const cal = JSON.parse(await text(await get('/api/calendario')));
+    expect(cal[0]).toMatchObject({ network: 'tiktok', status: 'planificado', remote: { state: 'borrador' } });
+
+    const off = await post('/api/redes/desconectar', { cuenta: id });
+    expect(JSON.parse(await text(off)).tiktok.cuentas).toEqual([]);
+    expect(envText()).not.toContain('TT_');
+    expect(seen.length).toBeGreaterThanOrEqual(8);
+    for (const t of seen) sinSecretos(t);
+  }, 30_000);
+
   it('rechaza las rutas de cuentas pedidas con otro nombre de equipo (DNS rebinding)', async () => {
     const http = await import('node:http');
     const raw = (p: string, host: string, method = 'GET', body = '') => new Promise<number>((ok, ko) => {
