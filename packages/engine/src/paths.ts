@@ -2,7 +2,10 @@ import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-/** Raíz del repositorio (dos niveles sobre packages/engine/src). */
+/**
+ * Raíz del repositorio: tres niveles sobre este archivo, tanto desde packages/engine/src
+ * como desde el servidor empaquetado packages/mcp/dist (mismo nivel de carpetas).
+ */
 export const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 
 /**
