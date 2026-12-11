@@ -228,9 +228,11 @@ async function upload(uri: string, token: string, buf: Buffer, offset: number): 
   if (u.protocol !== 'https:' || !/(^|\.)facebook\.com$/.test(u.hostname)) throw fail('Instagram devolvió una dirección de subida que no es suya. No se envió nada.');
   let r: Response;
   try {
+    // Sin Content-Type: con «application/octet-stream» Meta responde «Request processing failed» y no
+    // recibe ningún byte (visto el 10/12/2026 con una cuenta real).
     r = await fetch(uri, {
       method: 'POST', signal: AbortSignal.timeout(30 * 60_000),
-      headers: { Authorization: `OAuth ${token}`, offset: String(offset), file_size: String(buf.length), 'Content-Type': 'application/octet-stream' },
+      headers: { Authorization: `OAuth ${token}`, offset: String(offset), file_size: String(buf.length) },
       body: buf.subarray(offset) as Uint8Array<ArrayBuffer>,
     });
   } catch { throw fail('Se cortó la subida del video. Revisa tu conexión a internet.', 'espera'); }
