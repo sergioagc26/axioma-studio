@@ -27,7 +27,10 @@ function ultimoCambio(dir) {
 let main;
 try {
   if (process.env.AXIOMA_SIN_PAQUETE) throw new Error('desactivado');
-  if (!existsSync(paquete)) {
+  const fuentes = ['mcp', 'engine', 'schema'].map((p) => path.join(raiz, 'packages', p, 'src'));
+  const alDia = () => statSync(paquete).mtimeMs >= Math.max(...fuentes.map(ultimoCambio));
+  // AXIOMA_PAQUETE_AL_DIA=1 (lo usan las pruebas): si el código cambió, se rearma antes de arrancar.
+  if (!existsSync(paquete) || (process.env.AXIOMA_PAQUETE_AL_DIA && !alDia())) {
     // Primera vez (instalación nueva sin paquete): se arma ahora.
     await import(pathToFileURL(path.join(raiz, 'scripts', 'build-mcp.mjs')).href);
   }
@@ -36,8 +39,7 @@ try {
   // próxima vez. Nunca se hace esperar a Claude: rearmar puede tardar más que su límite de 30 s.
   setTimeout(() => {
     try {
-      const fuentes = ['mcp', 'engine', 'schema'].map((p) => path.join(raiz, 'packages', p, 'src'));
-      if (statSync(paquete).mtimeMs >= Math.max(...fuentes.map(ultimoCambio))) return;
+      if (alDia()) return;
       spawn(process.execPath, [path.join(raiz, 'scripts', 'build-mcp.mjs')], { detached: true, stdio: 'ignore' }).unref();
       console.error('[Axioma Studio] el código cambió: rearmando el servidor para el próximo arranque');
     } catch { /* se intentará en el próximo arranque */ }

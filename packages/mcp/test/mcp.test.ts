@@ -29,10 +29,11 @@ describe.skipIf(!hasFixture)('servidor MCP', () => {
     await client.connect(new StdioClientTransport({
       command: process.execPath,
       args: [path.join(repo, 'packages', 'mcp', 'bin', 'server.mjs')],
-      env: { ...process.env, SE_WORKSPACE: ws } as Record<string, string>,
+      // La prueba siempre corre contra el código actual, no contra un paquete viejo.
+      env: { ...process.env, SE_WORKSPACE: ws, AXIOMA_PAQUETE_AL_DIA: '1' } as Record<string, string>,
       stderr: 'ignore',
     }));
-  }, 30_000);
+  }, 180_000);
 
   afterAll(async () => {
     await client?.close();

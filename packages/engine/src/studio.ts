@@ -1796,6 +1796,16 @@ export async function resumeCreatorJobs(): Promise<number> {
   return files.length;
 }
 
+/** Quién responde en el puerto del studio: 'esta' copia, el nombre de otra copia, o null si nadie (o no es la app). */
+async function quienTieneElPuerto(base: string): Promise<string | null> {
+  try {
+    const ya = await (await fetch(`${base}/api/ping`, { signal: AbortSignal.timeout(1500) })).json();
+    if (ya?.app !== APP_NAME) return null;
+    return !ya.copia || ya.copia === path.basename(REPO_ROOT) ? 'esta' : String(ya.copia);
+  } catch { return null; }
+}
+const otraCopia = (copia: string) => new Error(`Ya hay otra copia de ${APP_NAME} abierta (carpeta «${copia}»). Ciérrala y vuelve a abrir esta.`);
+
 export function startStudio(opts: { network?: boolean } = {}): Promise<string> {
   running ??= new Promise<string>(async (resolve, reject) => {
     // En modo red se escucha en todas las interfaces y se exige la clave a los demás equipos.
@@ -1813,17 +1823,23 @@ export function startStudio(opts: { network?: boolean } = {}): Promise<string> {
     });
     server.on('error', async (e: NodeJS.ErrnoException) => {
       if (e.code !== 'EADDRINUSE') return reject(e);
-      // Puede que ya haya un studio abierto por otro proceso: se reutiliza.
-      try {
-        const r = await fetch(`${base}/api/ping`);
-        if ((await r.json()).app === APP_NAME) return resolve(base);
-      } catch { /* no es nuestro */ }
+      // Puede que ya haya un studio abierto por otro proceso: se reutiliza (si es esta misma copia).
+      const ya = await quienTieneElPuerto(base);
+      if (ya === 'esta') return resolve(base);
+      if (ya) return reject(otraCopia(ya));
       reject(new Error(`El puerto ${STUDIO_PORT} está ocupado por otro programa. Usa SE_STUDIO_PORT para cambiarlo.`));
     });
     // Tras actualizarse, el proceso nuevo espera a que el anterior suelte el puerto.
     const wait = process.env.AXIOMA_RESTART_WAIT ? 2500 : 0;
     delete process.env.AXIOMA_RESTART_WAIT;
-    setTimeout(() => server.listen(STUDIO_PORT, opts.network ? '0.0.0.0' : '127.0.0.1', () => { scheduleBackups(); void detectMachine().catch(() => {}); void resumeCreatorJobs().catch(() => {}); llmWarmUp().catch(() => {}); if (!process.env.VITEST) { void stockMusic(); startMetricsTimer(); } resolve(base); }), wait);
+    setTimeout(async () => {
+      // En Mac dos programas pueden abrir el mismo puerto (uno para la red y otro solo local) y el
+      // segundo tapa al primero sin error: por eso se pregunta antes quién lo tiene.
+      const ya = await quienTieneElPuerto(base);
+      if (ya === 'esta') return resolve(base);
+      if (ya) return reject(otraCopia(ya));
+      server.listen(STUDIO_PORT, opts.network ? '0.0.0.0' : '127.0.0.1', () => { scheduleBackups(); void detectMachine().catch(() => {}); void resumeCreatorJobs().catch(() => {}); llmWarmUp().catch(() => {}); if (!process.env.VITEST) { void stockMusic(); startMetricsTimer(); } resolve(base); });
+    }, wait);
   });
   return running;
 }

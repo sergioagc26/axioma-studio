@@ -7,7 +7,7 @@
 // - El resto de node_modules queda externo (ya se cargaba con import() diferido).
 // Uso: node scripts/build-mcp.mjs   (bin/server.mjs lo llama solo si hace falta)
 import { build } from 'esbuild';
-import { rename } from 'node:fs/promises';
+import { mkdir, readdir, rename, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -52,9 +52,11 @@ const empaque = {
 };
 
 const dist = path.join(raiz, 'packages/mcp/dist');
+// Todo se arma aparte y se cambia de nombre al final: nadie lee nunca un archivo a medias.
+const zodTemporal = path.join(dist, `zod.${process.pid}.tmp`);
 await build({
   entryPoints: Object.fromEntries(Object.entries(ZOD).map(([paquete, nombre]) => [nombre, fileURLToPath(import.meta.resolve(paquete))])),
-  outdir: path.join(dist, 'zod'),
+  outdir: zodTemporal,
   outExtension: { '.js': '.mjs' },
   chunkNames: 'parte-[hash]',
   bundle: true,
@@ -79,6 +81,9 @@ await build({
   banner: { js: `import { createRequire as __axiomaCR } from 'node:module'; const require = __axiomaCR(import.meta.url);` },
   logLevel: 'warning',
 });
-// Se escribe aparte y se renombra: nadie lee nunca un archivo a medias.
+// Los nombres de las partes de zod llevan su contenido en el nombre: copiarlas encima es seguro.
+await mkdir(path.join(dist, 'zod'), { recursive: true });
+for (const f of await readdir(zodTemporal)) await rename(path.join(zodTemporal, f), path.join(dist, 'zod', f));
+await rm(zodTemporal, { recursive: true, force: true });
 await rename(temporal, salida);
 console.error('[build-mcp] listo: packages/mcp/dist/server.mjs');
