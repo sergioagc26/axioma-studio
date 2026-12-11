@@ -6,8 +6,9 @@ import { writeJsonAtomic } from './store.ts';
 
 /**
  * Calendario de publicación: qué reel sale qué día, a qué hora y en qué red. Nada se publica solo
- * a la hora planeada: al llegar el día tienes el video y su texto listos, y en Instagram puedes
- * publicarlo desde la app (siempre con tu confirmación). Lo publicado así guarda aquí su enlace.
+ * a la hora planeada: al llegar el día tienes el video y su texto listos, y en Instagram o Facebook
+ * puedes publicarlo desde la app (siempre con tu confirmación). A TikTok se envía como borrador a la
+ * bandeja de la cuenta y se publica desde la app de TikTok. Lo publicado así guarda aquí su enlace.
  */
 export const NETWORKS = ['instagram', 'tiktok', 'youtube', 'facebook', 'linkedin'] as const;
 export type Network = (typeof NETWORKS)[number];
@@ -15,7 +16,8 @@ export type Network = (typeof NETWORKS)[number];
 export interface Remote {
   /** Cuenta conectada (id de workspace/cuentas.json). */
   account: string;
-  state: 'subiendo' | 'procesando' | 'publicado' | 'error';
+  /** `borrador`: en TikTok, el video está en la bandeja de la cuenta y falta publicarlo desde la app de TikTok. */
+  state: 'subiendo' | 'procesando' | 'publicado' | 'borrador' | 'error';
   /** Id y enlace de la publicación en la red. */
   id?: string; url?: string;
   /** Subida en curso: sirve para reintentar sin publicar dos veces. `firma` identifica video y texto. */
@@ -131,7 +133,8 @@ export function ensureEntry(projectId: string, network: Network, entryId?: strin
       if (e.projectId !== projectId || e.network !== network) throw new Error('Esa publicación del calendario es de otro reel o de otra red.');
       return e;
     }
-    const planned = entries.filter((x) => x.projectId === projectId && x.network === network && x.status === 'planificado' && !x.remote?.id);
+    // Una entrada con su borrador ya en TikTok tampoco se reutiliza.
+    const planned = entries.filter((x) => x.projectId === projectId && x.network === network && x.status === 'planificado' && !x.remote?.id && x.remote?.state !== 'borrador');
     if (planned.length) return planned[planned.length - 1];
     const entry = newEntry({ projectId, ...localNow(), network });
     await save([...entries, entry]);

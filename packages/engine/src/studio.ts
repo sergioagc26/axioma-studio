@@ -152,7 +152,7 @@ const HOST_OK = /^(localhost|127\.0\.0\.1|\[::1\]|\d{1,3}(\.\d{1,3}){3}|\[[0-9a-
 const CACHE_DAY = { 'Cache-Control': 'max-age=86400' };
 
 /** Qué variable del .env guarda la clave de cada banco. */
-const KEY_ENV: Record<string, string> = { pexels: 'PEXELS_API_KEY', pixabay: 'PIXABAY_API_KEY', freesound: 'FREESOUND_API_KEY', elevenlabs: 'ELEVENLABS_API_KEY', fish: 'FISH_API_KEY', heygen: 'HEYGEN_API_KEY', meta_app_id: 'META_APP_ID', meta_app_secret: 'META_APP_SECRET', meta_config_id: 'META_CONFIG_ID', meta_api_version: 'META_API_VERSION' };
+const KEY_ENV: Record<string, string> = { pexels: 'PEXELS_API_KEY', pixabay: 'PIXABAY_API_KEY', freesound: 'FREESOUND_API_KEY', elevenlabs: 'ELEVENLABS_API_KEY', fish: 'FISH_API_KEY', heygen: 'HEYGEN_API_KEY', meta_app_id: 'META_APP_ID', meta_app_secret: 'META_APP_SECRET', meta_config_id: 'META_CONFIG_ID', meta_api_version: 'META_API_VERSION', tiktok_client_key: 'TIKTOK_CLIENT_KEY', tiktok_client_secret: 'TIKTOK_CLIENT_SECRET' };
 
 /** Archivo exportado relativo al proyecto (para /media/<id>/<file>), o null si quedó fuera. */
 const relOut = (dir: string, out: string) => { const r = path.relative(dir, out); return r.startsWith('..') || path.isAbsolute(r) ? null : r.split(path.sep).join('/'); };
@@ -462,8 +462,8 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse) {
   if (p === '/api/claves' && method === 'GET') return json(res, await keyStatus());
   if (p === '/api/claves' && method === 'POST') {
     const b = await readBody(req);
-    // Los datos de la app de Meta (para publicar en Instagram) solo se cambian desde este computador.
-    if (String(b.banco).startsWith('meta_')) soloLocal(req);
+    // Los datos de las apps de Meta y de TikTok (para publicar) solo se cambian desde este computador.
+    if (/^(meta|tiktok)_/.test(String(b.banco))) soloLocal(req);
     await setEnvValue(KEY_ENV[String(b.banco)] ?? '', String(b.clave ?? ''));
     return json(res, await keyStatus());
   }
@@ -471,7 +471,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse) {
     // Quitar una clave: solo desde este computador.
     if (!isLoopback(req.socket.remoteAddress)) return json(res, { error: 'Las claves se quitan desde el computador donde está instalada la app.' }, 403);
     const name = KEY_ENV[String(url.searchParams.get('banco'))];
-    if (!name || name.startsWith('META_')) return json(res, { error: 'No conozco esa clave.' }, 400);
+    if (!name || /^(META|TIKTOK)_/.test(name)) return json(res, { error: 'No conozco esa clave.' }, 400);
     await removeEnvValue(name);
     return json(res, await keyStatus());
   }
@@ -1316,19 +1316,19 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse) {
     if (method === 'PUT') return json(res, await updateEntry(entry, await readBody(req)));
     if (method === 'DELETE') return json(res, await removeEntry(entry));
   }
-  // Publicar en redes (hoy Instagram). Nunca se devuelve un permiso: solo nombres y estados.
+  // Publicar en redes (Instagram, páginas de Facebook y TikTok como borrador). Nunca se devuelve un permiso: solo nombres y estados.
   // (La comprobación de la dirección pedida contra DNS rebinding se hace al principio de handle().)
   if (p === '/api/redes' && method === 'GET') return json(res, await socialStatus());
   if (p === '/api/redes/conectar' && method === 'POST') {
     soloLocal(req);
     return json(res, { url: await connectUrl((await readBody(req)).red) });
   }
-  if (p === '/api/redes/instagram/callback' && method === 'GET') {
-    // Aquí vuelve Facebook tras dar permiso. Se responde una página sencilla para cerrar la pestaña.
+  if ((p === '/api/redes/instagram/callback' || p === '/api/redes/tiktok/callback') && method === 'GET') {
+    // Aquí vuelve Facebook o TikTok tras dar permiso. Se responde una página sencilla para cerrar la pestaña.
     soloLocal(req);
     let ok = true, title = 'Cuenta conectada', body = '';
     try {
-      const r = await finishConnect('instagram', url.searchParams);
+      const r = await finishConnect(p.includes('/tiktok/') ? 'tiktok' : 'instagram', url.searchParams);
       body = `${r.conectadas.join(', ')}. Ya puedes cerrar esta pestaña.${r.avisos.length ? ` ${r.avisos.join(' ')}` : ''}`;
     } catch (e) { ok = false; title = 'No se pudo conectar'; body = e instanceof Error ? e.message : String(e); }
     res.writeHead(ok ? 200 : 400, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' })
@@ -1352,7 +1352,8 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse) {
     return json(res, await socialStatus());
   }
   if (p === '/api/redes/previo' && method === 'GET' && id) {
-    return json(res, await prePublish(await findDir(id), (url.searchParams.get('red') === 'facebook' ? 'facebook' : 'instagram'), url.searchParams.get('cuenta') || undefined));
+    const red = url.searchParams.get('red');
+    return json(res, await prePublish(await findDir(id), red === 'facebook' || red === 'tiktok' ? red : 'instagram', url.searchParams.get('cuenta') || undefined));
   }
   if (p === '/api/redes/publicar' && method === 'POST' && id) {
     const dir = await findDir(id);

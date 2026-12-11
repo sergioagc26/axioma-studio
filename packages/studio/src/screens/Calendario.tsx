@@ -9,7 +9,7 @@ type Network = 'instagram' | 'tiktok' | 'youtube' | 'facebook' | 'linkedin';
 interface Entry { id: string; projectId: string; date: string; time?: string; network: Network; status: 'planificado' | 'publicado'; note?: string; metrics?: Metrics; remote?: Remote }
 interface Metrics { views: number; likes?: number; comments?: number; shares?: number; saves?: number; at?: string; source?: 'api' | 'manual' }
 /** Lo que pasó al publicar desde la app (lo anota el servidor; aquí solo se lee). */
-interface Remote { state: 'subiendo' | 'procesando' | 'publicado' | 'error'; id?: string; url?: string; error?: string }
+interface Remote { state: 'subiendo' | 'procesando' | 'publicado' | 'borrador' | 'error'; id?: string; url?: string; error?: string }
 interface Insights { client: string; reels: number; medianViews: number; engagement: number; findings: { label: string; text: string }[]; applied: string[]; note?: string }
 interface Item { id: string; name: string; client: string; thumbT?: number; scenes?: number }
 
@@ -128,7 +128,7 @@ export const Calendario: React.FC<{ ctx: Ctx }> = ({ ctx }) => {
       ctx.toast(r.errores[0] ?? (r.actualizadas ? 'Cifras actualizadas.' : 'Instagram todavía no tiene cifras de este reel (pueden tardar hasta 48 h).'));
     } catch (e: any) { ctx.toast(e.message); } finally { setSyncing(false); }
   };
-  const canPublish = Boolean(sel && (sel.network === 'instagram' || sel.network === 'facebook') && byId.has(sel.projectId) && sel.remote?.state !== 'publicado');
+  const canPublish = Boolean(sel && (sel.network === 'instagram' || sel.network === 'facebook' || sel.network === 'tiktok') && byId.has(sel.projectId) && sel.remote?.state !== 'publicado');
   const saveResults = async () => {
     if (!sel || !(Number(nums.views) > 0)) return ctx.toast('Pon al menos las vistas.');
     if (!(await call('PUT', { metrics: nums }, sel.id))) return;
@@ -197,6 +197,7 @@ export const Calendario: React.FC<{ ctx: Ctx }> = ({ ctx }) => {
                   <span className="small pname">{e.time ? `${e.time} ` : ''}{byId.get(e.projectId)?.name ?? 'Reel borrado'}</span>
                   {e.status === 'publicado' ? <span aria-label="publicado"><Icon name="check" size={13} /></span>
                     : e.remote?.state === 'error' ? <span aria-label="no se pudo publicar"><Icon name="warning" size={13} /></span>
+                    : e.remote?.state === 'borrador' ? <span aria-label="en la bandeja de TikTok, falta publicarlo"><Icon name="clock" size={13} /></span>
                     : e.remote && e.remote.state !== 'publicado' ? <span aria-label="publicándose"><Icon name="clock" size={13} /></span> : null}
                 </button>
               ))}
@@ -241,13 +242,14 @@ export const Calendario: React.FC<{ ctx: Ctx }> = ({ ctx }) => {
               </select>
             </label>
             {sel.remote?.state === 'publicado' && (
-              <span><Icon name="check" style={{ marginRight: 6 }} />Publicado en Instagram desde la app{sel.remote.url?.startsWith('https://') ? <> · <a href={sel.remote.url} target="_blank" rel="noreferrer">Ver <Icon name="open" size={12} /></a></> : null}</span>
+              <span><Icon name="check" style={{ marginRight: 6 }} />Publicado en {NET[sel.network].label} desde la app{sel.remote.url?.startsWith('https://') ? <> · <a href={sel.remote.url} target="_blank" rel="noreferrer">Ver <Icon name="open" size={12} /></a></> : null}</span>
             )}
             {canPublish && (
               <div className="col" style={{ gap: 6 }}>
                 {sel.remote?.state === 'error' && <span className="small" style={{ color: 'var(--pinkText)' }}><Icon name="warning" style={{ marginRight: 6 }} />No se publicó: {sel.remote.error ?? 'falló la subida'}</span>}
-                {(sel.remote?.state === 'subiendo' || sel.remote?.state === 'procesando') && <span className="small muted"><Icon name="clock" style={{ marginRight: 6 }} />{sel.remote.state === 'subiendo' ? 'Subiendo a Instagram…' : 'Instagram está procesando el video…'}</span>}
-                <button className="btn primary" style={{ alignSelf: 'flex-start' }} onClick={() => setPublicar(true)}><Icon name="publish" />Publicar en Instagram</button>
+                {(sel.remote?.state === 'subiendo' || sel.remote?.state === 'procesando') && <span className="small muted"><Icon name="clock" style={{ marginRight: 6 }} />{sel.remote.state === 'subiendo' ? `Subiendo a ${NET[sel.network].label}…` : `${NET[sel.network].label} está procesando el video…`}</span>}
+                {sel.remote?.state === 'borrador' && <span className="small"><Icon name="clock" style={{ marginRight: 6 }} />En tu bandeja de TikTok: publícalo desde la app de TikTok y luego márcalo como publicado.</span>}
+                <button className={`btn ${sel.remote?.state === 'borrador' ? 'rect' : 'primary'}`} style={{ alignSelf: 'flex-start' }} onClick={() => setPublicar(true)}><Icon name={sel.network === 'tiktok' ? 'tiktok' : 'publish'} />{sel.network === 'tiktok' ? (sel.remote?.state === 'borrador' ? 'Enviar otra vez a TikTok' : 'Enviar a TikTok') : `Publicar en ${NET[sel.network].label}`}</button>
               </div>
             )}
             <div className="row" style={{ flexWrap: 'wrap' }}>
@@ -273,7 +275,7 @@ export const Calendario: React.FC<{ ctx: Ctx }> = ({ ctx }) => {
             <div className="row" style={{ justifyContent: 'space-between' }}>
               <button className="btn ghost" onClick={async () => {
                 const extra = sel.metrics ? `\n\nTambién se borran sus resultados (${sel.metrics.views.toLocaleString('es')} vistas) y dejan de contar en «Lo que funciona».` : '';
-                const ig = sel.remote?.id ? '\n\nEn Instagram no se borra nada.' : '';
+                const ig = sel.remote?.id || sel.remote?.state === 'borrador' ? `\n\nEn ${NET[sel.network].label} no se borra nada.` : '';
                 if (!window.confirm(`¿Quitar esta publicación del calendario?${extra}${ig}\n\nNo se puede deshacer. El proyecto y el video no se tocan.`)) return;
                 if (await call('DELETE', undefined, sel.id)) { setOpen(null); ctx.toast('Quitado del calendario.'); }
               }}><Icon name="trash" />Quitar del calendario</button>
@@ -282,7 +284,7 @@ export const Calendario: React.FC<{ ctx: Ctx }> = ({ ctx }) => {
           </div>
         </div>
       )}
-      {sel && publicar && <PublicarBox projectId={sel.projectId} red={sel.network === 'facebook' ? 'facebook' : 'instagram'} entrada={sel.id} onClose={() => setPublicar(false)} onCuentas={() => setCuentasOpen(true)} onChange={reload} toast={ctx.toast} />}
+      {sel && publicar && <PublicarBox projectId={sel.projectId} red={sel.network === 'facebook' || sel.network === 'tiktok' ? sel.network : 'instagram'} entrada={sel.id} onClose={() => setPublicar(false)} onCuentas={() => setCuentasOpen(true)} onChange={reload} toast={ctx.toast} />}
       {cuentasOpen && <CuentasPanel onClose={() => setCuentasOpen(false)} toast={ctx.toast} />}
     </main>
   );

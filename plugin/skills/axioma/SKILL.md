@@ -60,7 +60,7 @@ Entrevista corta: nombre, colores, tipografía, logo, tono, qué nunca decir. Lu
 ### Revisión del cliente, publicar y aprender
 1. **Revisión:** `enlace_revision` crea el enlace para que el cliente vea y comente por segundo. Los comentarios llegan como peticiones.
 2. **Aprobar:** `marcar_estado` = aprobado solo cuando la persona lo dice claro (y, si hay cliente, cuando el cliente aprobó).
-3. **Publicar:** nunca sin que la persona lo pida. `revisar_publicacion` primero (qué video, qué cuenta, qué texto, si algo lo bloquea), mostrar el resumen y esperar su sí; solo entonces `publicar_en_redes`. Si lleva avatar o voz IA, indicarlo.
+3. **Publicar:** nunca sin que la persona lo pida. `revisar_publicacion` primero (qué video, qué cuenta, qué texto, si algo lo bloquea), mostrar el resumen y esperar su sí; solo entonces `publicar_en_redes`. En TikTok (`red: tiktok`) no se publica directo: el video llega como borrador a la bandeja de la cuenta y la persona pega el texto y publica desde la app de TikTok (máximo 5 borradores sin publicar en 24 h). Si lleva avatar o voz IA, indicarlo.
 4. **Aprender:** `traer_resultados` o `guardar_resultados` con las cifras reales, luego `aprender_resultados` y `puntaje_reel`. No inventes cifras ni promesas de alcance.
 
 ### Mi material, búsqueda y mantenimiento
