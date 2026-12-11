@@ -60,6 +60,8 @@ export async function applyUpdate(onProgress: (m: string) => void = () => {}): P
     onProgress('Preparando la interfaz…');
     await npmRun(['run', 'build:studio']);
   }
+  // El servidor que usa Claude se deja armado ya, para que conecte al instante.
+  await npmRun(['run', 'build:mcp']).catch(() => undefined);
   return { updated: true, message: `Actualizada: ${c.behind} cambio${c.behind === 1 ? '' : 's'} nuevo${c.behind === 1 ? '' : 's'}.`, restart: true };
 }
 
@@ -110,6 +112,7 @@ export async function applyUpdateFromZip(zip: string, onProgress: (m: string) =>
     await npmRun(['install', '--no-audit', '--no-fund']);
     onProgress('Preparando la interfaz…');
     await npmRun(['run', 'build:studio']);
+    await npmRun(['run', 'build:mcp']).catch(() => undefined);
     return { updated: true, message: 'Actualizada desde el archivo.', restart: true };
   } finally {
     await rm(tmp, { recursive: true, force: true }).catch(() => {});

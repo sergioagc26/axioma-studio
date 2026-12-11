@@ -54,5 +54,7 @@ export async function installClaude() {
   };
   settings.enabledPlugins = { ...settings.enabledPlugins, 'axioma-studio@axioma-studio': true };
   await writeFile(settingsFile, JSON.stringify(settings, null, 2));
+  // Deja armado el servidor empaquetado: así Claude lo conecta al instante la primera vez.
+  if (!process.env.VITEST) await run(process.execPath, [path.join(REPO_ROOT, 'scripts', 'build-mcp.mjs')]).catch(() => undefined);
   return { mcpFile, settingsFile };
 }

@@ -44,7 +44,7 @@ const look = z.enum(['normal', 'bn', 'calido', 'frio', 'contraste', 'vivo', 'cin
 const camera = z.enum(['ninguno', 'acercar', 'alejar', 'izquierda', 'derecha', 'arriba', 'abajo', 'pulso', 'temblor', 'orbita', 'foco']);
 
 export function createServer() {
-  const server = new McpServer({ name: 'axioma-studio', version: '0.2.0' });
+  const server = new McpServer({ name: 'axioma-studio', version: '0.7.0' });
 
   /** Registra una herramienta con manejo de errores uniforme. */
   const tool = <S extends z.ZodRawShape>(
