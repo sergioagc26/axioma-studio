@@ -1,5 +1,6 @@
 import { ttsProviders } from './tts.ts';
 import { claudeBin } from './assistant.ts';
+import { installClaude } from './claude.ts';
 import { existsSync, readFileSync, statfsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -50,6 +51,8 @@ export async function doctor(): Promise<{ ok: boolean; checks: Check[] }> {
   const dist = path.join(REPO_ROOT, 'packages', 'studio', 'dist', 'index.html');
   checks.push({ name: 'Studio compilado', ok: existsSync(dist), detail: existsSync(dist) ? 'ok' : 'falta', fix: 'npm run build:studio' });
   const mcp = path.join(REPO_ROOT, 'plugin', '.mcp.json');
+  // Si falta, se conecta solo: nadie debería abrir una terminal para esto. (No en pruebas.)
+  if (!existsSync(mcp) && !process.env.VITEST) await installClaude().catch(() => undefined);
   checks.push({ name: 'Plugin de Claude conectado', ok: existsSync(mcp), detail: existsSync(mcp) ? 'ok' : 'falta', fix: 'npm run se -- instalar-claude' });
 
   // Opcionales: no bloquean.
