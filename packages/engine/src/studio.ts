@@ -9,7 +9,7 @@ import { cancelScope, isCancelled, newCancelScope, runCancellable, type CancelSc
 import { dictate, downloadReference, igSession, linkKind, profileVideos, removeIgCookies, saveIgCookies, setIgSession, type IgSessionMode } from './refsource.ts';
 import { spawn } from 'node:child_process';
 import { createWriteStream, existsSync, watch, readdirSync } from 'node:fs';
-import { appendFile, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -17,6 +17,7 @@ import { pipeline as pipe } from 'node:stream/promises';
 import { APP_NAME, Film, Project } from '@axioma/schema';
 import { ffmpeg } from './exec.ts';
 import * as ops from './ops.ts';
+import { makeProxy } from './media.ts';
 import { P, REPO_ROOT, WORKSPACE } from './paths.ts';
 import { cutProject, prepareMedia, transcribeProject } from './pipeline.ts';
 import { hasSpeech } from './transcribe.ts';
@@ -181,9 +182,28 @@ const json = (res: http.ServerResponse, data: unknown, status = 200) => {
   res.end(JSON.stringify(data));
 };
 
+/** Vuelve a crear el proxy de un proyecto (una sola vez aunque lo pidan varias veces a la vez). */
+const proxyJobs = new Map<string, Promise<void>>();
+function rebuildProxy(dir: string): Promise<void> {
+  const master = [P.master, path.join('media', 'original.mp4')].map((f) => path.join(dir, f)).find((f) => existsSync(f));
+  if (!master) return Promise.resolve();
+  let job = proxyJobs.get(dir);
+  if (!job) {
+    const out = path.join(dir, P.proxy);
+    const tmp = path.join(dir, 'proxies', `proxy.${process.pid}.tmp.mp4`);
+    job = mkdir(path.dirname(out), { recursive: true })
+      .then(() => makeProxy(master, tmp))
+      .then(() => rename(tmp, out))
+      .finally(() => proxyJobs.delete(dir));
+    proxyJobs.set(dir, job);
+  }
+  return job;
+}
+
 async function thumb(dir: string, t: number, rel?: string | null): Promise<string> {
   // Sin `rel`, la miniatura sale del proxy; con `rel`, de un archivo del proyecto (b-roll).
-  const src = rel ? safeJoin(dir, rel) : path.join(dir, P.proxy);
+  // Si el proxy se borró para liberar espacio, la miniatura sale del video maestro.
+  const src = rel ? safeJoin(dir, rel) : [P.proxy, P.master, path.join('media', 'original.mp4')].map((f) => path.join(dir, f)).find((f) => existsSync(f)) ?? null;
   if (!src || !existsSync(src)) throw Object.assign(new Error('No existe el archivo.'), { status: 404 });
   const tag = rel ? path.basename(rel).replace(/[^\w.-]+/g, '_') + '-' : '';
   const out = path.join(dir, 'proxies', 'thumbs', `${tag}${Math.round(t * 1000)}.jpg`);
@@ -457,7 +477,8 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse) {
   }
 
   if (p === '/api/motion' || p.startsWith('/api/motion/') || p.startsWith('/api/marcas') || p.startsWith('/motion-media/') || p.startsWith('/api/radar') || p.startsWith('/api/ideas')) return handleMotion(req, res, url, method);
-  if (p === '/api/ping') return json(res, { app: APP_NAME });
+  // «copia» = carpeta desde la que corre: el ícono la usa para avisar si hay otra copia abierta.
+  if (p === '/api/ping') return json(res, { app: APP_NAME, copia: path.basename(REPO_ROOT) });
   // Claves de los bancos gratuitos: se guardan en .env; aquí solo se dice si están puestas.
   if (p === '/api/claves' && method === 'GET') return json(res, await keyStatus());
   if (p === '/api/claves' && method === 'POST') {
@@ -1714,7 +1735,10 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse) {
 
   if (p.startsWith('/media/')) {
     const [, , pid, ...rest] = p.split('/');
-    const file = safeJoin(await findDir(decodeURIComponent(pid)), rest.map(decodeURIComponent).join(path.sep));
+    const dir = await findDir(decodeURIComponent(pid));
+    const file = safeJoin(dir, rest.map(decodeURIComponent).join(path.sep));
+    // Si la vista previa (proxy) se borró para liberar espacio, se vuelve a crear del video maestro.
+    if (file && file === path.join(dir, P.proxy) && !existsSync(file)) await rebuildProxy(dir).catch(() => undefined);
     if (!file || !sendFile(req, res, file)) res.writeHead(404).end();
     return;
   }

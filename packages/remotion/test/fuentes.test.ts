@@ -26,5 +26,5 @@ describe('tipografías dentro de la app (exportar sin internet)', () => {
     for (const f of readdirSync(src).filter((f) => /\.tsx?$/.test(f))) {
       expect(readFileSync(path.join(src, f), 'utf8'), f).not.toMatch(/@remotion\/google-fonts|fonts\.gstatic\.com/);
     }
-  });
+  }, 120_000); // lee todas las plantillas: en un disco externo ocupado pasa de los 5 s por defecto
 });
