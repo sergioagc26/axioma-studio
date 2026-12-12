@@ -222,7 +222,7 @@ async function containerWith(token: string, id: string): Promise<Container> {
 const container = (a: Account, id: string) => withToken(a, (t) => containerWith(t, id));
 
 /** Envía el video (desde el byte `offset`) a la dirección de subida que dio Instagram. */
-async function upload(uri: string, token: string, buf: Buffer, offset: number): Promise<void> {
+async function upload(uri: string, token: string, buf: Buffer, offset: number, variante = 0): Promise<void> {
   const u = new URL(uri);
   // El permiso solo se envía a Facebook, diga lo que diga la respuesta.
   if (u.protocol !== 'https:' || !/(^|\.)facebook\.com$/.test(u.hostname)) throw fail('Instagram devolvió una dirección de subida que no es suya. No se envió nada.');
@@ -232,7 +232,11 @@ async function upload(uri: string, token: string, buf: Buffer, offset: number): 
     // recibe ningún byte (visto el 10/12/2026 con una cuenta real).
     r = await fetch(uri, {
       method: 'POST', signal: AbortSignal.timeout(30 * 60_000),
-      headers: { Authorization: `OAuth ${token}`, offset: String(offset), file_size: String(buf.length) },
+      headers: {
+        Authorization: `OAuth ${token}`, offset: String(offset), file_size: String(buf.length),
+        // Variante 1 (solo si la 0 falla con «Request processing failed»): cabeceras de tipo, como las que usa la web de Meta.
+        ...(variante === 1 ? { 'Content-Type': 'video/mp4', 'X-Entity-Type': 'video/mp4', 'X-Entity-Length': String(buf.length), 'X-Entity-Name': 'reel.mp4' } : {}),
+      },
       body: buf.subarray(offset) as Uint8Array<ArrayBuffer>,
     });
   } catch { throw fail('Se cortó la subida del video. Revisa tu conexión a internet.', 'espera'); }
@@ -242,16 +246,18 @@ async function upload(uri: string, token: string, buf: Buffer, offset: number): 
   if (r.ok && body?.success !== false && !body?.error) return;
   if (r.status === 401 || r.status === 403 || /unauthori[sz]ed|access token|oauth/i.test(text)) throw fail('Instagram no aceptó el permiso de esta cuenta para subir el video. Abre «Cuentas» y conéctala otra vez.', 'reconectar');
   if (body?.error) throw igError(r.status, body, null, [token]);
-  const why = redact(String(body?.debug_info?.message ?? '')).split(token).join('…').slice(0, 200);
+  // Si Meta no explica nada, se guarda lo que respondió (sin el permiso) para poder saber la causa.
+  const raw = redact(text).split(token).join('…').replace(/\s+/g, ' ').slice(0, 300);
+  const why = redact(String(body?.debug_info?.message ?? '')).split(token).join('…').slice(0, 200) + (raw ? ` [${r.status} ${raw}]` : '');
   // Meta dice en `debug_info.retriable` si vale la pena reintentar: entonces se sigue desde lo que llegó.
   throw fail(`Instagram no aceptó la subida${why ? `: ${why}` : ` (error ${r.status})`}.`, r.status >= 500 || body?.debug_info?.retriable === true ? 'espera' : 'otro');
 }
 
 /** Sube el video; si se corta, pregunta cuánto llegó y sigue desde ahí (dos reintentos). */
-async function send(token: string, id: string, uri: string, buf: Buffer): Promise<void> {
+async function send(token: string, id: string, uri: string, buf: Buffer, variante = 0): Promise<void> {
   let offset = 0;
   for (let n = 0; ; n++) {
-    try { return await upload(uri, token, buf, offset); } catch (e) {
+    try { return await upload(uri, token, buf, offset, variante); } catch (e) {
       if (failKind(e) !== 'espera' || n >= 2) throw e;
       await pause(3000 * (n + 1));
       const up = (await containerWith(token, id).catch(() => null))?.video_status?.uploading_phase;
@@ -331,8 +337,15 @@ export async function igPublish(a: Account, o: IgPublishOpts): Promise<{ id?: st
       at = new Date().toISOString();
       await o.onContainer?.(String(c.id));
       await o.onStage?.('subiendo', 0.15);
-      await send(token, String(c.id), String(c.uri), buf);
-      return String(c.id);
+      try { await send(token, String(c.id), String(c.uri), buf); return String(c.id); } catch (e) {
+        // Si Meta rechaza la subida sin explicar por qué, se crea una subida nueva y se prueba la otra forma de enviar el video.
+        if (failKind(e) === 'reconectar' || !/Request processing failed/i.test((e as Error).message)) throw e;
+        const c2 = await graph(token, 'POST', `${a.igUserId}/media`, { media_type: 'REELS', upload_type: 'resumable', caption: o.caption, thumb_offset: o.portadaMs == null ? undefined : Math.max(0, Math.round(o.portadaMs)) });
+        if (!c2?.id || !c2?.uri) throw e;
+        await o.onContainer?.(String(c2.id));
+        await send(token, String(c2.id), String(c2.uri), buf, 1);
+        return String(c2.id);
+      }
     });
   }
   if (!ready) {
