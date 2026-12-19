@@ -12,14 +12,18 @@ const Stage: React.FC<SceneProps & { children: React.ReactNode; align?: 'center'
   </AbsoluteFill>
 );
 
-/** Título que sube palabra por palabra detrás de una máscara. */
+/**
+ * Título que sube palabra por palabra detrás de una máscara. La máscara solo corta por abajo (por
+ * donde entra la palabra): arriba y a los lados deja aire, o las tildes y la virgulilla de la Ñ
+ * salen recortadas. Por eso la palabra arranca más abajo que su propio alto: sus acentos sobresalen.
+ */
 const Rise: React.FC<{ text: string; f: number; fps: number; size: number; font: string; color: string; hi: string; delay?: number; weight?: number; lh?: number; justify?: 'center' | 'flex-start' }> = ({ text, f, fps, size, font, color, hi, delay = 0, weight = 800, lh = 1.02, justify = 'center' }) => (
   <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: justify, columnGap: size * 0.25, rowGap: size * 0.04, fontFamily: font, fontSize: size, fontWeight: weight, lineHeight: lh, color, letterSpacing: '-0.01em' }}>
     {marked(text).map((w, i) => {
       const a = pop(f, fps, delay + i * 3, 16, 22);
       return (
-        <span key={i} style={{ display: 'inline-block', overflow: 'hidden', paddingBottom: size * 0.06 }}>
-          <span style={{ display: 'inline-block', transform: `translateY(${(1 - a) * 110}%) rotate(${(1 - a) * 6}deg)`, color: w.hi ? hi : color }}>{w.w}</span>
+        <span key={i} style={{ display: 'inline-block', paddingBottom: size * 0.06, clipPath: 'inset(-0.4em -0.15em 0 -0.15em)' }}>
+          <span style={{ display: 'inline-block', transform: `translateY(${(1 - a) * 140}%) rotate(${(1 - a) * 6}deg)`, color: w.hi ? hi : color }}>{w.w}</span>
         </span>
       );
     })}
