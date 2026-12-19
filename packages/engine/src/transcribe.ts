@@ -6,6 +6,7 @@ import {
 } from '@remotion/install-whisper-cpp';
 import type { Transcript, Word } from '@axioma/schema';
 import { WHISPER_DIR, WHISPER_MODELS, WHISPER_VERSION } from './paths.ts';
+import { installWhisperWin } from './whisper-win.ts';
 
 export const DEFAULT_MODEL: WhisperModel = (process.env.SE_WHISPER_MODEL as WhisperModel) ?? 'small';
 /** El modelo de transcripción a usar: el de Configuración (según el computador) o el normal. */
@@ -14,7 +15,8 @@ export const whisperModel = (): WhisperModel => (process.env.SE_WHISPER_MODEL as
 /** Instala whisper.cpp y descarga el modelo si faltan. */
 export async function ensureWhisper(model: WhisperModel = whisperModel(), log = console.log) {
   if (!existsSync(WHISPER_DIR)) log(`Instalando whisper.cpp ${WHISPER_VERSION} (solo la primera vez, tarda unos minutos)…`);
-  await installWhisperCpp({ version: WHISPER_VERSION, to: WHISPER_DIR, printOutput: false });
+  if (process.platform === 'win32') await installWhisperWin(WHISPER_VERSION, WHISPER_DIR);
+  else await installWhisperCpp({ version: WHISPER_VERSION, to: WHISPER_DIR, printOutput: false });
   await mkdir(WHISPER_MODELS, { recursive: true });
   await downloadWhisperModel({ model, folder: WHISPER_MODELS, printOutput: false });
 }

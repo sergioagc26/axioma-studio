@@ -7,10 +7,10 @@ export interface RunResult {
 }
 
 /** Ejecuta un programa sin shell (seguro con rutas con espacios en Mac y Windows). */
-export function run(bin: string, args: string[], opts: { cwd?: string; quiet?: boolean } = {}): Promise<RunResult> {
+export function run(bin: string, args: string[], opts: { cwd?: string; quiet?: boolean; env?: NodeJS.ProcessEnv } = {}): Promise<RunResult> {
   checkCancelled();
   return new Promise((resolve, reject) => {
-    const child = spawn(bin, args, { cwd: opts.cwd, windowsHide: true });
+    const child = spawn(bin, args, { cwd: opts.cwd, env: opts.env, windowsHide: true });
     // Si el trabajo se cancela, este proceso se cierra.
     trackChild(child);
     let stdout = '';
